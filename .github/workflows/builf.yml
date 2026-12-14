@@ -1,59 +1,51 @@
-name: Build and Deploy Web App
+name: Build Web App
 
 on:
   push:
-    branches:
-      - main
-      - master
+    branches: [main, master]
+    paths-ignore: ['public/data/**', '**.md']
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: "pages"
+  group: build-web-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build:
+  build-web:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: 'npm'
 
-      - name: Install dependencies
-        run: npm install --legacy-peer-deps
+      - name: Install npm dependencies
+        run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
 
-      - name: Build Web App
+      - name: Build Web Assets
         run: npm run build
         env:
-          # 如果你在 GitHub Settings -> Secrets -> Actions 里配置了 GEMINI_API_KEY，会自动注入
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           VITE_GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
 
-      - name: Setup Pages
-        uses: actions/configure-pages@v5
+      - name: Generate Build Summary
+        run: |
+          APP_VER=$(node -p "try { require('./package.json').version || '1.0.0' } catch(e) { '1.0.0' }")
+          DIST_SIZE=$(du -sh dist 2>/dev/null | cut -f1)
+          echo -e "### Web App Build Summary\n- **Status**: Success\n- **Version**: \`${APP_VER}\`\n- **Build Run**: \`#${{ github.run_number }}\`\n- **Output**: \`dist/\` (${DIST_SIZE:-unknown})" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+      - name: Upload Web Dist Artifact
+        uses: actions/upload-artifact@v4
         with:
-          path: './dist'
-
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
-    needs: build
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+          name: web-app-dist
+          path: dist/
+          if-no-files-found: error
