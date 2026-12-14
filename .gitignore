@@ -1,0 +1,8 @@
+.DS_Store
+/build
+/dist
+.env
+.data/
+node_modules/
+bun.lock
+bun.lockb

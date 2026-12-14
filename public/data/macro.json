@@ -1,0 +1,72 @@
+{
+  "ok": true,
+  "syncedAt": 1797234874901,
+  "sourcesUsed": [
+    "Federal Reserve",
+    "CNBC Economy",
+    "Google Business"
+  ],
+  "series": {},
+  "headlines": [
+    {
+      "media": "Federal Reserve",
+      "title": "Federal Reserve Board issues enforcement actions with former employee of BancFirst, former employee of Bank of Hawaii, and former employee of Frost Bank",
+      "pubDate": "2026-12-14"
+    },
+    {
+      "media": "Federal Reserve",
+      "title": "Agencies issue final rules to modernize the regulatory capital framework and maintain the strength of the banking system",
+      "pubDate": "2026-12-14"
+    },
+    {
+      "media": "Federal Reserve",
+      "title": "Federal Reserve issues FOMC statement",
+      "pubDate": "2026-12-14"
+    },
+    {
+      "media": "Federal Reserve",
+      "title": "Federal Reserve Board and Federal Open Market Committee release economic projections from the December 8-9 FOMC meeting",
+      "pubDate": "2026-12-14"
+    },
+    {
+      "media": "CNBC Economy",
+      "title": "Fed&apos;s Warsh may not be able to avoid the Cook case much longer",
+      "pubDate": "2026-12-13"
+    },
+    {
+      "media": "CNBC Economy",
+      "title": "Government stock-trading ban tops voters’ priorities as corruption concerns grip U.S.: CNBC survey",
+      "pubDate": "2026-12-11"
+    },
+    {
+      "media": "CNBC Economy",
+      "title": "U.S. budget deficit jumped in November, now up 28% from a year ago on debt financing burden",
+      "pubDate": "2026-12-10"
+    },
+    {
+      "media": "CNBC Economy",
+      "title": "U.S. consumer prices dip in November, but annual rate still 3.7%",
+      "pubDate": "2026-12-10"
+    },
+    {
+      "media": "Google Business",
+      "title": "Asia stocks rally into rate decisions, Nvidia test - Reuters",
+      "pubDate": "2026-12-14"
+    },
+    {
+      "media": "Google Business",
+      "title": "Stock futures rise following a losing week for traders: Live updates - CNBC",
+      "pubDate": "2026-12-14"
+    },
+    {
+      "media": "Google Business",
+      "title": "Vietnam’s Sun PhuQuoc Airways Inks $19.5 Billion Boeing Jet Deal - Bloomberg.com",
+      "pubDate": "2026-12-13"
+    },
+    {
+      "media": "Google Business",
+      "title": "Documents show Vietnamese authorities have approved plans for a $920 million Trump Tower in Hanoi - AP News",
+      "pubDate": "2026-12-14"
+    }
+  ]
+}
