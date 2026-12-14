@@ -50,24 +50,18 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('package-lock.json', 'capacitor.config.json') }}
           restore-keys: |
             gradle-${{ runner.os }}-
 
-      - name: Install pure-web npm dependencies
+      - name: Install npm dependencies
         run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
 
-      - name: Build Pure-Web Assets (Bypass verify-arch gate)
-        run: npx tsc && npx vite build
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          VITE_GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      - name: Build Capacitor Web Assets
+        run: npm run build:cap
 
-      - name: Inject Capacitor & Sync Android Project
+      - name: Generate and Sync Capacitor Android Project
         run: |
-          rm -f capacitor.config.ts capacitor.config.json
-          npm install @capacitor/core @capacitor/cli @capacitor/android --no-save --legacy-peer-deps
-          npx cap init "iCalendar" "com.joyousure.icalendar" --web-dir="dist"
           rm -rf android
           npx cap add android
           npx cap sync android
