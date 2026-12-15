@@ -22,7 +22,13 @@ ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   </React.StrictMode>
 );
 
-if (import.meta.env.DEV && typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+const isCapacitorRuntime =
+  typeof window !== 'undefined' &&
+  (window.location.protocol === 'capacitor:' ||
+    window.location.protocol === 'file:' ||
+    Boolean((window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()));
+
+if ((import.meta.env.DEV || isCapacitorRuntime) && typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   navigator.serviceWorker
     .getRegistrations()
     .then((regs) => {

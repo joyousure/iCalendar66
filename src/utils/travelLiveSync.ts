@@ -8,7 +8,7 @@ import {
   resolveDualCodeHub,
 } from '../data/travelData';
 import { Language } from '../types/calendar';
-import { fetchWithTimeout } from './network';
+import { fetchWithTimeout, isNativeCapacitor, nativeHttpGetText } from './network';
 
 export interface LiveTravelSyncSnapshot {
   syncedAt: string;
@@ -64,24 +64,40 @@ export async function fetchLiveTravelSync(
   let serverUtcMs = localNow;
   let isLive = false;
 
-  try {
-    const res = await fetchWithTimeout(
-      `https://www.cloudflare.com/cdn-cgi/trace?_utc=${localNow}`,
-      { cache: 'no-store' },
-      3200
-    );
-    if (res.ok) {
-      const text = await res.text();
-      const tsMatch = text.match(/^ts=([0-9.]+)$/m);
-      if (tsMatch) {
-        const parsedMs = Math.round(parseFloat(tsMatch[1]) * 1000);
-        if (Number.isFinite(parsedMs) && parsedMs > 1_700_000_000_000) {
-          serverUtcMs = parsedMs;
+  if (!isNativeCapacitor()) {
+    try {
+      const res = await fetchWithTimeout(`/api/health?_utc=${localNow}`, { cache: 'no-store' }, 2500);
+      if (res.ok) {
+        const json = (await res.json()) as { timestampUtc?: number; utcMs?: number };
+        const ts = Number(json?.timestampUtc ?? json?.utcMs);
+        if (Number.isFinite(ts) && ts > 1_700_000_000_000) {
+          serverUtcMs = ts;
           isLive = true;
         }
       }
-    }
-  } catch {}
+    } catch {}
+  }
+
+  if (!isLive) {
+    try {
+      const res = await fetchWithTimeout(
+        `https://www.cloudflare.com/cdn-cgi/trace?_utc=${localNow}`,
+        { cache: 'no-store' },
+        3200
+      );
+      if (res.ok) {
+        const text = await res.text();
+        const tsMatch = text.match(/^ts=([0-9.]+)$/m);
+        if (tsMatch) {
+          const parsedMs = Math.round(parseFloat(tsMatch[1]) * 1000);
+          if (Number.isFinite(parsedMs) && parsedMs > 1_700_000_000_000) {
+            serverUtcMs = parsedMs;
+            isLive = true;
+          }
+        }
+      }
+    } catch {}
+  }
 
   if (!isLive) {
     try {
@@ -528,21 +544,78 @@ export async function fetchLive12306ForRoute(params: {
     return { ok: true, trains, source: '12306_live' };
   };
 
-  try {
-    const qs = new URLSearchParams({
-      from: fromCode,
-      to: toCode,
-      date: travelDate,
-    });
-    const res = await fetchWithTimeout(`/api/travel/12306?${qs.toString()}`, { cache: 'no-store' }, 6500);
-    if (res.ok) {
-      const json = (await res.json()) as { ok?: boolean; data?: unknown };
-      if (json.ok && json.data) {
-        const parsed = parseRawResultPayload(json.data);
-        if (parsed.ok) return parsed;
+  if (!isNativeCapacitor()) {
+    try {
+      const qs = new URLSearchParams({
+        from: fromCode,
+        to: toCode,
+        date: travelDate,
+      });
+      const res = await fetchWithTimeout(`/api/travel/12306?${qs.toString()}`, { cache: 'no-store' }, 6500);
+      if (res.ok) {
+        const json = (await res.json()) as { ok?: boolean; data?: unknown };
+        if (json.ok && json.data) {
+          const parsed = parseRawResultPayload(json.data);
+          if (parsed.ok) return parsed;
+        }
       }
+    } catch {}
+  }
+
+  // Native APK direct 12306 fallback via CapacitorHttp
+  if (isNativeCapacitor()) {
+    const ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+    let queryPath = 'leftTicket/queryG';
+    try {
+      const initHtml = await nativeHttpGetText('https://kyfw.12306.cn/otn/leftTicket/init?linktypeid=dc', {
+        timeoutMs: 4500,
+        headers: {
+          'User-Agent': ua,
+          Referer: 'https://kyfw.12306.cn/otn/index/index.html',
+          'Accept-Language': 'zh-CN,zh;q=0.9',
+        },
+      });
+      const m = initHtml?.match(/var\s+CLeftTicketUrl\s*=\s*'([^']+)'/);
+      if (m && /^leftTicket\/query[A-Z]?$/i.test(m[1])) {
+        queryPath = m[1];
+      }
+    } catch {}
+
+    const candidatePaths = Array.from(
+      new Set([queryPath, 'leftTicket/queryG', 'leftTicket/queryZ', 'leftTicket/queryA', 'leftTicket/query'])
+    );
+    const qs = new URLSearchParams({
+      'leftTicketDTO.train_date': travelDate,
+      'leftTicketDTO.from_station': fromCode,
+      'leftTicketDTO.to_station': toCode,
+      purpose_codes: 'ADULT',
+    });
+
+    for (const candidate of candidatePaths) {
+      if (!/^leftTicket\/query[A-Z]?$/i.test(candidate)) continue;
+      try {
+        const raw = await nativeHttpGetText(
+          `https://kyfw.12306.cn/otn/${candidate}?${qs.toString()}`,
+          {
+            timeoutMs: 5200,
+            headers: {
+              'User-Agent': ua,
+              Referer: 'https://kyfw.12306.cn/otn/leftTicket/init',
+              'X-Requested-With': 'XMLHttpRequest',
+              'Accept-Language': 'zh-CN,zh;q=0.9',
+              Accept: 'application/json, text/javascript, */*; q=0.01',
+            },
+          }
+        );
+        if (!raw) continue;
+        const json = JSON.parse(raw) as { status?: boolean; data?: unknown };
+        if (json?.status && json.data) {
+          const parsed = parseRawResultPayload(json.data);
+          if (parsed.ok) return parsed;
+        }
+      } catch {}
     }
-  } catch {}
+  }
 
   return { ok: false, trains: [], source: 'offline', error: '12306 live unavailable' };
 }

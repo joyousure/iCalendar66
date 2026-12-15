@@ -1,4 +1,4 @@
-import { fetchWithTimeout } from '../../utils/network';
+import { fetchWithTimeout, isNativeCapacitor, nativeHttpGetText } from '../../utils/network';
 import type { NativeFetchOptions } from './types';
 
 export const DEFAULT_NATIVE_UA =
@@ -166,6 +166,23 @@ export async function nativeFetchText(
     options.accept ||
     'text/html,application/xhtml+xml,application/xml;q=0.9,application/json,*/*;q=0.8';
   const isServerRuntime = typeof window === 'undefined';
+  const isCapNative = !isServerRuntime && isNativeCapacitor();
+
+  if (isCapNative) {
+    const capText = await nativeHttpGetText(targetUrl, {
+      timeoutMs,
+      headers: {
+        Accept: accept,
+        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+        'User-Agent': options.userAgent || DESKTOP_NATIVE_UA,
+        ...(options.referer ? { Referer: options.referer } : {}),
+        ...(options.origin ? { Origin: options.origin } : {}),
+      },
+    });
+    if (capText !== null && capText.length > 0) {
+      return capText;
+    }
+  }
 
   const headers: Record<string, string> = {
     Accept: accept,

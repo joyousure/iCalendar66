@@ -1,5 +1,5 @@
 import { Language } from '../types/calendar';
-import { fetchWithTimeout } from './network';
+import { fetchWithTimeout, isNativeCapacitor, nativeHttpGetText } from './network';
 import {
   MACRO_OFFLINE_ARCHIVE,
   MACRO_BASELINE_2016_2026,
@@ -1393,13 +1393,11 @@ export async function fetchAllLiveMarketQuotes(forceRefresh: boolean = false): P
   // 1. Fetch Stock Indices from Tencent Finance (CORS *)
   const tencentPromise = (async () => {
     try {
-      const res = await fetchWithTimeout(
+      const text = await nativeHttpGetText(
         `https://qt.gtimg.cn/q=sh000001,sz399001,sz399006,r_hkHSI,usDJI,usINX,usIXIC,usRUT,usIWM,usVIX,usVIXY,gzFTSE,gzGDAXI,gzFCHI,gzSX5E,gzIBEX,gzN225,gzKS11,gzTWII,gzFTSTI,gzFBMKLCI,gzSET,gzAS30,gzJKSE,gzVNINDEX,usINDA,hf_CAD,hf_AHD,hf_ZSD,hf_SND,hf_NID${cbQuery}`,
-        { cache: 'no-store' },
-        7000
+        { timeoutMs: 7000 }
       );
-      if (!res.ok) return;
-      const text = await res.text();
+      if (!text) return;
       const lines = text.split(';');
       let vixyFields: string[] | null = null;
       let iwmFields: string[] | null = null;
@@ -2040,6 +2038,7 @@ export async function fetchLiveForexRates(forceRefresh: boolean = false): Promis
         const snapshot: LiveForexSnapshot = {
           base: 'USD',
           rates: { ...DEFAULT_FOREX.rates, ...data.rates },
+          ...(cached.deskMeta ? { deskMeta: { ...cached.deskMeta, isOfflineSnapshot: true } } : {}),
           updatedAt: nowStr,
           rateDate: parseProviderUtcDate(data.time_last_update_utc, utcIso),
           sourceName: 'ExchangeRate-API (国际银行间中间价)',
@@ -2064,6 +2063,7 @@ export async function fetchLiveForexRates(forceRefresh: boolean = false): Promis
         const snapshot: LiveForexSnapshot = {
           base: 'USD',
           rates: { ...DEFAULT_FOREX.rates, USD: 1, ...data.rates },
+          ...(cached.deskMeta ? { deskMeta: { ...cached.deskMeta, isOfflineSnapshot: true } } : {}),
           updatedAt: nowStr,
           rateDate: typeof data.date === 'string' ? data.date : utcIso.slice(0, 10),
           sourceName: '欧洲央行 ECB (Frankfurter 参考汇率)',
@@ -2100,6 +2100,7 @@ export async function fetchLiveForexRates(forceRefresh: boolean = false): Promis
         const snapshot: LiveForexSnapshot = {
           base: 'USD',
           rates: normalizedRates,
+          ...(cached.deskMeta ? { deskMeta: { ...cached.deskMeta, isOfflineSnapshot: true } } : {}),
           updatedAt: nowStr,
           rateDate: typeof data.date === 'string' ? data.date : utcIso.slice(0, 10),
           sourceName: 'FawazFX 全球实时汇率接口',
@@ -2491,9 +2492,33 @@ export function loadCachedBig4DepositRates(): Big4DepositRatesSnapshot {
 }
 
 export async function fetchLiveBig4DepositRates(
-  _forceRefresh: boolean = false
+  forceRefresh: boolean = false
 ): Promise<Big4DepositRatesSnapshot> {
-  return loadCachedBig4DepositRates();
+  const cached = loadCachedBig4DepositRates();
+  if (isNativeCapacitor()) return cached;
+  try {
+    const res = await fetchWithTimeout(
+      `/api/rates/deposit-big4${forceRefresh ? '?force=1' : ''}`,
+      { cache: 'no-store' },
+      6500
+    );
+    if (res.ok) {
+      const data = (await res.json()) as Big4DepositRatesSnapshot;
+      if (data && Array.isArray(data.banks) && data.banks.length === 4) {
+        const merged: Big4DepositRatesSnapshot = {
+          ...DEFAULT_BIG4_DEPOSIT_SNAPSHOT,
+          ...data,
+          regulation: { ...PBOC_2026_REGULATION_META, ...(data.regulation || {}) },
+          isLive: true,
+        };
+        try {
+          localStorage.setItem(BIG4_RATES_CACHE_KEY, JSON.stringify(merged));
+        } catch {}
+        return merged;
+      }
+    }
+  } catch {}
+  return cached;
 }
 
 export const DEFAULT_BENCHMARK_RATES: LiveBenchmarkRates = {

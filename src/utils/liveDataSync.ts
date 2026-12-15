@@ -855,9 +855,12 @@ export async function syncAllAppData(
       const macroTask = financeMod.fetchLiveMacroIndicators(effectiveForce);
       const majorMacroTask = financeMod.fetchLiveMajorMacroMatrix(effectiveForce);
 
-      // 4. Live Client IP / ISP / Diagnostics + Live Travel Status Sync
+      // 4. Live Client IP / ISP / Diagnostics + Live Travel & Opinions Sync
       const networkTask = fetchLiveNetworkInfo();
       const travelTask = travelMod.fetchLiveTravelSync(effectiveForce);
+      const opinionsTask = import('./offlineDb')
+        .then((dbMod) => dbMod.harvestLiveOpinionsIdb(false))
+        .catch(() => null);
 
       await Promise.allSettled([
         locTask,
@@ -869,6 +872,7 @@ export async function syncAllAppData(
         majorMacroTask,
         networkTask,
         travelTask,
+        opinionsTask,
       ]);
 
       const completedUtc = Date.now();

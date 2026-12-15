@@ -1,16 +1,18 @@
 /**
  * Polymarket Macro & Event Sentiment ("风向") Service
  * - 0ms built-in high-fidelity snapshot across Politics / Economy / Tech / Sports (>=2 full events each)
- * - 3.5s timeout fault-tolerant pull from /api/polymarket/events & /events?active=true&closed=false&limit=100
+ * - 3.5s AbortController hard-timeout pull from /api/polymarket/events & Gamma /events?active=true&closed=false&limit=100
  * - Strict 5-category isolation (Hot | Politics | Economy | Tech | Sports):
- *   - Hot & 24h Radar strictly aggregate Politics / Economy / Tech (never Sports or pure Crypto Price bets; keeps Congress/regulatory crypto politics)
- *   - Sports tab merges same-match markets by UTC date + sorted teams, aligns 3-way soccer Draw by name, and sinks settled/resolving matches to bottom
- * - Safe array/number parsing (`outcomePrices`, `positionIds`, `clobTokenIds`, delta >= 0.999 / 100, < 0.05% -> 0.0%)
- * - Valid-Chinese-only localStorage translation cache + zero-delay toggle/EN bypass + /api/polymarket/translate reuse
+ *   - Prioritizes event category & tags; excludes sports/esports & crypto price bets (keeps Congress/regulatory crypto politics)
+ *   - Expands single markets with >= 3 outcomes into multi-option lists; filters closed / <0.5% outcomes; sums active volumes
+ *   - Sports tab clusters same-match markets by UTC date + normalized teams, aligns 3-way soccer Draw by name, sinks settled matches
+ * - 1500-entry FIFO localStorage translation cache keyed by `${lang}::${rawText}` + financial/sports dictionary + race guards
+ * - US/CME market session status (America/New_York), /prices-history (24H/7D/30D) with deterministic fallback,
+ *   15% liquidity 1.5% slippage depth, +5% edge 0.25x Kelly cap (Max 5%), spread confidence & risk points cache
  */
 
 import type { Language } from '../types/calendar';
-import { fetchWithTimeout } from './network';
+import { fetchWithTimeout, isNativeCapacitor, nativeHttpGetJson } from './network';
 import {
   kvCacheGet,
   kvCacheSet,
@@ -19,18 +21,21 @@ import {
   savePolymarketSnapshotIdb,
 } from './offlineDb';
 
-export const POLYMARKET_SNAPSHOT_KV_KEY = 'pm_market_snapshot_v3';
-export const POLYMARKET_ZH_DICT_LS_KEY = 'pm_valid_zh_cache_v1';
+export const POLYMARKET_SNAPSHOT_KV_KEY = 'pm_market_snapshot_v4';
+export const POLYMARKET_TRANSLATION_FIFO_LS_KEY = 'pm_translation_fifo_v2';
+export const POLYMARKET_ZH_DICT_LS_KEY = 'pm_valid_zh_cache_v1'; // Legacy key for smooth migration
+export const POLYMARKET_UI_PREFS_LS_KEY = 'pm_ui_prefs_v2';
 
 export type PolymarketLangMode = 'zh-CN' | 'zh-TW' | 'en';
 export type PolymarketCategory = 'hot' | 'politics' | 'economy' | 'tech' | 'sports';
 export type PolymarketCardCategory = Exclude<PolymarketCategory, 'hot'>;
 export type PolymarketSourceLayer = 'direct' | 'proxy' | 'offline';
 export type PolymarketDisplayUnit = 'prob' | 'odds';
+export type PolymarketCurveTimeframe = '24H' | '7D' | '30D';
 
 export interface PolymarketRelatedAsset {
   label: string;
-  targetTab: 'metal' | 'energy';
+  targetTab: 'metal' | 'energy' | 'index' | 'forex';
   metalCode?: 'AU' | 'AG' | 'PT' | 'CU' | 'AL' | 'ZN' | 'SN' | 'NI' | 'LC' | 'SI';
   energySubCategory?: 'crude' | 'gas' | 'coal_power' | 'new_energy';
   energySymbol?: string;
@@ -71,8 +76,11 @@ export interface PolymarketEventItem {
   isOracleVerifying: boolean;
   oracleStatusLabel?: 'proposed' | 'disputed';
   isSettled: boolean;
+  listedAtMs?: number;
   sportsMatchKey?: string;
   sportsUtcDate?: string;
+  sportsStartIso?: string;
+  sportsLeague?: string;
   mergedMarketCount: number;
   yesProb: number; // 0..100
   oneDayChangePctPts: number | null;
@@ -89,6 +97,22 @@ export interface PolymarketFeedResult {
   sourceLayer: PolymarketSourceLayer;
   isOfflineSnapshot: boolean;
   fetchedAt: number;
+}
+
+export interface UsMarketSessionInfo {
+  code: 'weekend_closed' | 'cme_overnight' | 'cme_maintenance' | 'regular_open' | 'extended_open';
+  labelZhCn: string;
+  labelZhTw: string;
+  labelEn: string;
+  hasGapRisk: boolean;
+}
+
+export interface SpreadConfidenceInfo {
+  spreadCents: number;
+  tier: 'high' | 'medium' | 'wide';
+  labelZhCn: string;
+  labelZhTw: string;
+  labelEn: string;
 }
 
 export function resolvePolymarketLangMode(lang: Language): PolymarketLangMode {
@@ -148,7 +172,7 @@ function toFiniteNumber(val: unknown): number | null {
 
 export function safeNonNegNumber(val: unknown, fallback = 0): number {
   const n = toFiniteNumber(val);
-  if (n === null || n < 0) return fallback;
+  if (n === null || !Number.isFinite(n) || n < 0) return fallback;
   return n;
 }
 
@@ -159,7 +183,8 @@ export function normalizeDeltaPctPts(rawVal: unknown): number | null {
   const pctPts = fraction * 100;
   if (!Number.isFinite(pctPts)) return null;
   if (Math.abs(pctPts) < 0.05) return 0;
-  return Number(pctPts.toFixed(1));
+  const rounded = Number(pctPts.toFixed(1));
+  return Object.is(rounded, -0) ? 0 : rounded;
 }
 
 export function formatPolymarketEndDate(raw: unknown): string {
@@ -176,6 +201,7 @@ export function formatPolymarketEndDate(raw: unknown): string {
 }
 
 export function formatPolymarketVolume(amountUsd: number, _lang?: PolymarketLangMode): string {
+  if (typeof amountUsd !== 'number' || !Number.isFinite(amountUsd)) return '$0';
   const safe = safeNonNegNumber(amountUsd, 0);
   if (safe <= 0) return '$0';
   if (safe >= 1_000_000_000) {
@@ -190,97 +216,207 @@ export function formatPolymarketVolume(amountUsd: number, _lang?: PolymarketLang
   return `$${Math.round(safe)}`;
 }
 
+/**
+ * Formats implied probability (%) or decimal odds (1 / p, rounded to 2 decimal places).
+ */
 export function formatProbOrOdds(probPct: number, displayUnit: PolymarketDisplayUnit): string {
   const clamped = Math.max(0, Math.min(100, Number.isFinite(probPct) ? probPct : 0));
   if (displayUnit === 'odds') {
-    if (clamped <= 0.1) return '>999x';
-    const odds = 100 / clamped;
+    if (clamped < 0.1) return '>999.00';
+    const odds = 1 / (clamped / 100);
     if (!Number.isFinite(odds)) return '--';
-    return `${odds >= 100 ? odds.toFixed(0) : odds.toFixed(2)}x`;
+    return `${odds.toFixed(2)}x`;
   }
   return `${clamped.toFixed(1)}%`;
 }
 
 export function isOtherFieldOption(labelEn: string): boolean {
   const s = normalizeEnKey(labelEn).toLowerCase();
-  return /^(the\s+)?(other|field|any\s+other|all\s+other|someone\s+else|none\s+of\s+the\s+above)$/i.test(
+  return /^(the\s+)?(other|field|any\s+other|all\s+other|other\s+candidates?|someone\s+else|none\s+of\s+the\s+above)$/i.test(
     s
   );
 }
 
 // -----------------------------------------------------------------------------
-// Strict 5-Category Classification & Crypto-Price Exclusion
+// US / CME Market Session Detector (America/New_York)
 // -----------------------------------------------------------------------------
 
-const SPORTS_PATTERN =
-  /\b(nba|nfl|mlb|nhl|ncaa|ufc|mma|f1|formula\s*1|atp|wta|pga|premier\s+league|champions\s+league|europa\s+league|la\s+liga|serie\s+a|bundesliga|ligue\s*1|world\s+cup|super\s+bowl|stanley\s+cup|world\s+series|esports|league\s+of\s+legends|valorant|dota|counter-strike|cs2|moneyline|spread|over\/under|o\/u|win\s+the\s+match|fc\b|united\b|city\b|celtics|lakers|warriors|arsenal|chelsea|liverpool|real\s+madrid|barcelona|bayern|psg|inter\s+milan)\b|\bvs\.?\b/i;
+const ET_WEEKDAY_MAP: Record<string, number> = {
+  Sun: 0,
+  Mon: 1,
+  Tue: 2,
+  Wed: 3,
+  Thu: 4,
+  Fri: 5,
+  Sat: 6,
+};
+
+export function getUsMarketSessionStatus(now = new Date()): UsMarketSessionInfo {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/New_York',
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(now);
+
+    const wkStr = parts.find((p) => p.type === 'weekday')?.value || 'Mon';
+    const hh = Number(parts.find((p) => p.type === 'hour')?.value ?? '12') % 24;
+    const mm = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
+    const day = ET_WEEKDAY_MAP[wkStr] ?? 1;
+    const mins = hh * 60 + mm;
+
+    // Friday 17:00 ET -> Sunday 18:00 ET: Weekend Closed & Opening Gap Deduction
+    if (
+      (day === 5 && mins >= 17 * 60) ||
+      day === 6 ||
+      (day === 0 && mins < 18 * 60)
+    ) {
+      return {
+        code: 'weekend_closed',
+        labelZhCn: '美股/CME 休市 · 周末跳空推演',
+        labelZhTw: '美股/CME 休市 · 週末跳空推演',
+        labelEn: 'US/CME Closed · Weekend Gap Watch',
+        hasGapRisk: true,
+      };
+    }
+
+    // Sunday 18:00 ET -> Monday 09:30 ET: CME Futures Open, US Cash Equities Pending
+    if ((day === 0 && mins >= 18 * 60) || (day === 1 && mins < 9 * 60 + 30)) {
+      return {
+        code: 'cme_overnight',
+        labelZhCn: 'CME 夜盘已开 · 美股现货待开盘',
+        labelZhTw: 'CME 夜盤已開 · 美股現貨待開盤',
+        labelEn: 'CME Globex Open · US Cash Pending',
+        hasGapRisk: true,
+      };
+    }
+
+    // Mon-Thu 17:00 - 18:00 ET: CME Daily Maintenance Break
+    if (day >= 1 && day <= 4 && mins >= 17 * 60 && mins < 18 * 60) {
+      return {
+        code: 'cme_maintenance',
+        labelZhCn: 'CME 每日例行维护',
+        labelZhTw: 'CME 每日例行維護',
+        labelEn: 'CME Daily Maintenance (17:00-18:00 ET)',
+        hasGapRisk: false,
+      };
+    }
+
+    // Mon-Fri 09:30 - 16:00 ET: Regular US Cash Equities + CME
+    if (day >= 1 && day <= 5 && mins >= 9 * 60 + 30 && mins < 16 * 60) {
+      return {
+        code: 'regular_open',
+        labelZhCn: '美股/CME 盘中交易时段',
+        labelZhTw: '美股/CME 盤中交易時段',
+        labelEn: 'US Cash & CME Regular Session',
+        hasGapRisk: false,
+      };
+    }
+
+    return {
+      code: 'extended_open',
+      labelZhCn: 'CME 夜盘交易中 · 美股盘前/盘后',
+      labelZhTw: 'CME 夜盤交易中 · 美股盤前/盤後',
+      labelEn: 'CME Futures & US Extended Hours',
+      hasGapRisk: false,
+    };
+  } catch {
+    return {
+      code: 'regular_open',
+      labelZhCn: '美股/CME 交易参考',
+      labelZhTw: '美股/CME 交易參考',
+      labelEn: 'US/CME Market Reference',
+      hasGapRisk: false,
+    };
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Strict 5-Category Classification & Crypto-Price Exclusion (Tags-First)
+// -----------------------------------------------------------------------------
+
+const SPORTS_ESPORTS_PATTERN =
+  /\b(nba|nfl|mlb|nhl|ncaa|ufc|mma|f1|formula\s*1|atp|wta|pga|premier\s+league|champions\s+league|europa\s+league|la\s+liga|serie\s+a|bundesliga|ligue\s*1|world\s+cup|super\s+bowl|stanley\s+cup|world\s+series|esports|league\s+of\s+legends|lol\b|valorant|dota\s*2?|counter-strike|cs2|cs:go|bo3|bo5|handicap|moneyline|spread|over\/under|o\/u|win\s+the\s+match|fc\b|united\b|city\b|celtics|lakers|warriors|arsenal|chelsea|liverpool|real\s+madrid|barcelona|bayern|psg|inter\s+milan|iem\b|blast\b|lpl\b|lck\b)\b|\bvs\.?\b/i;
 
 const POLITICS_LEGISLATIVE_PATTERN =
-  /\b(congress|senate|house\s+of\s+representatives|house\s+bill|senate\s+bill|legislation|law|bill|act|clarity\s+act|genius\s+act|stablecoin\s+bill|strategic\s+reserve|executive\s+order|sec\b|cftc\b|regulator|regulatory|election|presidential|president|prime\s+minister|parliament|nominee|tariff|tariffs|sanction|sanctions|ceasefire|peace\s+deal|treaty|nato|white\s+house|supreme\s+court|shutdown|trump|biden|macron|putin|zelensky|netanyahu|iran|israel|ukraine|russia|china|taiwan|eu\b|uk\b)\b/i;
+  /\b(congress|senate|house\s+of\s+representatives|house\s+bill|senate\s+bill|legislation|law|bill|act|clarity\s+act|genius\s+act|stablecoin\s+bill|market\s+structure\s+bill|strategic\s+reserve|executive\s+order|sec\b|cftc\b|regulator|regulatory|election|presidential|president|prime\s+minister|parliament|nominee|tariff|tariffs|sanction|sanctions|ceasefire|peace\s+deal|treaty|nato|white\s+house|supreme\s+court|shutdown|trump|biden|macron|putin|zelensky|netanyahu|iran|israel|ukraine|russia|china|taiwan|eu\b|uk\b)\b/i;
 
 const CRYPTO_PRICE_PATTERN =
-  /\b(bitcoin|btc|ethereum|eth|solana|sol|xrp|ripple|dogecoin|doge|cardano|ada|bnb|avalanche|avax|sui|toncoin|shib|pepe|memecoin|fdv|airdrop|token\s+launch|crypto\s+price|coinbase\s+listing|microstrategy|satoshi|binance)\b/i;
+  /\b(bitcoin|btc|ethereum|eth|solana|sol|xrp|ripple|dogecoin|doge|cardano|ada|bnb|avalanche|avax|sui|toncoin|shib|pepe|memecoin|fdv|airdrop|token\s+launch|crypto\s+price|crypto|coinbase\s+listing|microstrategy|satoshi|binance)\b/i;
 
 const ECONOMY_PATTERN =
-  /\b(fed|fomc|interest\s+rate|rate\s+cut|rate\s+hike|bps|cpi|pce|ppi|gdp|inflation|recession|economy|macro|unemployment|payroll|nonfarm|treasury|yield|debt\s+ceiling|ecb|boj|pboc|central\s+bank|powell|bessent|warsh|stagflation|gold|xau|silver|xag|copper|platinum|oil|crude|wti|brent|natural\s+gas|lng|opec|lithium|commodity|commodities|s&p|sp500|nasdaq|dow\s+jones|stock\s+market)\b/i;
+  /\b(fed|fomc|federal\s+reserve|interest\s+rate|rate\s+cut|rate\s+hike|bps|cpi|pce|ppi|gdp|inflation|recession|economy|macro|unemployment|payroll|nonfarm|treasury|yield|debt\s+ceiling|ecb|boj|pboc|central\s+bank|powell|bessent|warsh|stagflation|gold|xau|silver|xag|copper|platinum|oil|crude|wti|brent|natural\s+gas|lng|opec|lithium|commodity|commodities|s&p|sp500|nasdaq|ndx|dow\s+jones|stock\s+market)\b/i;
 
 const TECH_PATTERN =
-  /\b(ai|artificial\s+intelligence|agi|llm|openai|chatgpt|claude|anthropic|deepseek|gemini|grok|xai|nvidia|tsmc|semiconductor|chip|chips|gpu|apple|microsoft|google|alphabet|meta|tesla|spacex|starlink|robot|robotics|quantum|software|model\s+leaderboard|lmsys|compute)\b/i;
+  /\b(ai|artificial\s+intelligence|agi|llm|openai|chatgpt|claude|anthropic|deepseek|gemini|grok|xai|nvidia|tsmc|semiconductor|chip|chips|gpu|apple|microsoft|google|alphabet|meta|tesla|spacex|starlink|robot|robotics|quantum|software|model\s+leaderboard|lmsys|arena|compute)\b/i;
 
 function classifyPolymarketEvent(
   titleEn: string,
-  tagsRaw: unknown
+  tagsRaw: unknown,
+  categoryRaw?: unknown
 ): PolymarketCardCategory | null {
-  const tagsList = safeParseArray<{ slug?: string; label?: string }>(tagsRaw)
+  const tagsArr = safeParseArray<{ slug?: string; label?: string }>(tagsRaw);
+  const tagsList = tagsArr
     .map((t) => `${t?.slug || ''} ${t?.label || ''}`.toLowerCase())
     .join(' ');
-  const haystack = `${titleEn.toLowerCase()} ${tagsList}`;
+  const catStr = typeof categoryRaw === 'string' ? categoryRaw.toLowerCase().trim() : '';
+  const metaHaystack = `${catStr} ${tagsList}`.trim();
+  const titleLower = titleEn.toLowerCase();
+  const haystack = `${titleLower} ${metaHaystack}`;
 
-  // 1. Sports & Esports strictly isolated to 'sports'
+  // 1. Prioritize tags/category for Sports & Esports strict isolation
   if (
-    SPORTS_PATTERN.test(haystack) ||
-    /\b(sports|soccer|football|basketball|baseball|hockey|tennis|esports)\b/i.test(tagsList)
+    /\b(sports|soccer|football|basketball|baseball|hockey|tennis|golf|mma|boxing|esports|counter-strike|cs2|dota|league-of-legends|nba|nfl|mlb|nhl|epl|ucl)\b/i.test(
+      metaHaystack
+    ) ||
+    SPORTS_ESPORTS_PATTERN.test(haystack)
   ) {
     return 'sports';
   }
 
-  const hasPoliticsSignal = POLITICS_LEGISLATIVE_PATTERN.test(haystack);
-  const hasCryptoSignal =
-    CRYPTO_PRICE_PATTERN.test(haystack) || /\bcrypto\b/i.test(tagsList);
+  const hasPoliticsLegislative = POLITICS_LEGISLATIVE_PATTERN.test(haystack);
+  const hasCryptoTagOrTitle =
+    /\b(crypto|bitcoin|ethereum|solana|defi|nft|web3|memecoins?)\b/i.test(metaHaystack) ||
+    CRYPTO_PRICE_PATTERN.test(haystack);
 
-  // 2. Exclude pure crypto price bets, while preserving Congress/legislation/regulatory politics events
-  if (hasCryptoSignal && !hasPoliticsSignal) {
+  // 2. Drop pure crypto price/token bets; retain Congressional legislation / regulatory politics
+  if (hasCryptoTagOrTitle && !hasPoliticsLegislative) {
     return null;
   }
 
-  if (hasPoliticsSignal) {
+  // 3. Tag/category priority for Politics / Economy / Tech
+  if (/\b(politic|geopolitic|election|government|policy|world)\b/i.test(metaHaystack)) {
     return 'politics';
   }
-  if (ECONOMY_PATTERN.test(haystack)) {
-    return 'economy';
-  }
-  if (TECH_PATTERN.test(haystack)) {
+  if (/\b(tech|science|ai|artificial-intelligence|software|hardware)\b/i.test(metaHaystack)) {
+    // Unless strictly tariff/macro economics
+    if (ECONOMY_PATTERN.test(titleLower) && !TECH_PATTERN.test(titleLower)) {
+      return 'economy';
+    }
     return 'tech';
+  }
+  if (/\b(econ|finance|macro|business|fed|markets|commodit)\b/i.test(metaHaystack)) {
+    return 'economy';
   }
 
-  // Fallback by tags
-  if (/\b(politic|geopolitic|world|election|gov|policy)\b/i.test(tagsList)) {
-    return 'politics';
-  }
-  if (/\b(econ|finance|macro|business|commodit)\b/i.test(tagsList)) {
-    return 'economy';
-  }
-  if (/\b(tech|science|ai)\b/i.test(tagsList)) {
-    return 'tech';
-  }
+  if (hasPoliticsLegislative) return 'politics';
+  if (ECONOMY_PATTERN.test(haystack)) return 'economy';
+  if (TECH_PATTERN.test(haystack)) return 'tech';
+
   return 'economy';
 }
 
 // -----------------------------------------------------------------------------
-// Related Commodity / Metal / Energy Asset Extraction
+// Linked Macro / Opening-Gap Asset Extraction (Hidden on Sports)
 // -----------------------------------------------------------------------------
 
-export function extractRelatedAssets(titleEn: string): PolymarketRelatedAsset[] {
+export function extractRelatedAssets(
+  titleEn: string,
+  category: PolymarketCardCategory
+): PolymarketRelatedAsset[] {
+  if (category === 'sports') return [];
   const s = titleEn.toLowerCase();
   const assets: PolymarketRelatedAsset[] = [];
   const pushUnique = (item: PolymarketRelatedAsset) => {
@@ -290,27 +426,33 @@ export function extractRelatedAssets(titleEn: string): PolymarketRelatedAsset[] 
   };
 
   if (
-    /\b(gold|xau|fed|fomc|rate\s+cut|rate\s+hike|inflation|cpi|pce|recession|tariff|iran|israel|middle\s+east|ceasefire|russia|ukraine)\b/i.test(
+    /\b(gold|xau|fed|fomc|rate\s+cut|rate\s+hike|inflation|cpi|pce|recession|tariff|tariffs|iran|israel|middle\s+east|ceasefire|russia|ukraine)\b/i.test(
       s
     )
   ) {
     pushUnique({ label: 'XAU/USD', targetTab: 'metal', metalCode: 'AU' });
   }
-  if (/\b(silver|xag|fed|cpi)\b/i.test(s)) {
-    pushUnique({ label: 'XAG/USD', targetTab: 'metal', metalCode: 'AG' });
-  }
-  if (/\b(platinum|xpt)\b/i.test(s)) {
-    pushUnique({ label: 'XPT/USD', targetTab: 'metal', metalCode: 'PT' });
-  }
   if (
-    /\b(copper|tariff|tariffs|china|gdp|pmi|manufacturing|ai|nvidia|data\s+center|grid|semiconductor|tsmc)\b/i.test(
+    /\b(fed|fomc|cpi|pce|tariff|tariffs|ai|nvidia|tsmc|semiconductor|openai|google|anthropic|nasdaq|recession|rate\s+cut)\b/i.test(
       s
     )
   ) {
-    pushUnique({ label: 'HG/Cu', targetTab: 'metal', metalCode: 'CU' });
+    pushUnique({ label: 'NDX100', targetTab: 'index' });
   }
-  if (/\b(lithium|battery|tesla|ev)\b/i.test(s)) {
-    pushUnique({ label: 'LC/碳酸锂', targetTab: 'metal', metalCode: 'LC' });
+  if (
+    /\b(tariff|tariffs|china|pboc|fed|fomc|rate\s+cut|treasury|usd|dxy|cpi|recession)\b/i.test(
+      s
+    )
+  ) {
+    pushUnique({ label: 'USD/CNH', targetTab: 'forex' });
+  }
+  if (/\b(silver|xag)\b/i.test(s)) {
+    pushUnique({ label: 'XAG/USD', targetTab: 'metal', metalCode: 'AG' });
+  }
+  if (
+    /\b(copper|manufacturing|pmi|grid|electrification|data\s+center)\b/i.test(s)
+  ) {
+    pushUnique({ label: 'HG/Cu', targetTab: 'metal', metalCode: 'CU' });
   }
   if (/\b(oil|crude|wti|opec|hormuz|iran|sanctions|russia)\b/i.test(s)) {
     pushUnique({
@@ -318,14 +460,6 @@ export function extractRelatedAssets(titleEn: string): PolymarketRelatedAsset[] 
       targetTab: 'energy',
       energySubCategory: 'crude',
       energySymbol: 'hf_CL',
-    });
-  }
-  if (/\b(brent)\b/i.test(s)) {
-    pushUnique({
-      label: 'Brent',
-      targetTab: 'energy',
-      energySubCategory: 'crude',
-      energySymbol: 'hf_OIL',
     });
   }
   if (/\b(natural\s+gas|lng)\b/i.test(s)) {
@@ -337,11 +471,11 @@ export function extractRelatedAssets(titleEn: string): PolymarketRelatedAsset[] 
     });
   }
 
-  return assets.slice(0, 2);
+  return assets.slice(0, 3);
 }
 
 // -----------------------------------------------------------------------------
-// Time-Series, 3-Way Draw Alignment, Oracle Verification & Sports Merge
+// Time-Series, Single-Market Multi-Outcome Expansion, 3-Way Draw & Sports Merge
 // -----------------------------------------------------------------------------
 
 const MONTH_INDEX_MAP: Record<string, number> = {
@@ -403,14 +537,6 @@ function parseOptionChronoKey(label: string): number | null {
     if (month > 0) return year * 10000 + month * 100 + 1;
   }
 
-  const mOnly = s.match(
-    /^(?:by\s+)?(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)$/
-  );
-  if (mOnly) {
-    const month = MONTH_INDEX_MAP[mOnly[1]] || 0;
-    if (month > 0) return 2026 * 10000 + month * 100 + 1;
-  }
-
   return null;
 }
 
@@ -418,7 +544,7 @@ function extractConciseQuestionLabel(question: unknown, eventTitle: string): str
   const q = typeof question === 'string' ? normalizeEnKey(question) : '';
   if (!q) return 'Option';
   if (q === eventTitle) return 'Yes';
-  return q.replace(/\?$/, '').slice(0, 84);
+  return q.replace(/\?$/, '').slice(0, 96);
 }
 
 function detectOracleStatus(rawObj: {
@@ -428,9 +554,7 @@ function detectOracleStatus(rawObj: {
   proposed?: unknown;
 }): 'proposed' | 'disputed' | null {
   if (rawObj.disputed === true) return 'disputed';
-  const statusStr = String(
-    rawObj.umaResolutionStatus ?? rawObj.resolutionStatus ?? ''
-  )
+  const statusStr = String(rawObj.umaResolutionStatus ?? rawObj.resolutionStatus ?? '')
     .trim()
     .toLowerCase();
   if (statusStr.includes('disput')) return 'disputed';
@@ -440,6 +564,29 @@ function detectOracleStatus(rawObj: {
 
 function isDrawLabel(label: string): boolean {
   return /^(draw|tie|x|平局|和局)$/i.test(label.trim()) || /\b(draw|tie)\b/i.test(label);
+}
+
+function detectSportsLeague(titleEn: string, tagsRaw: unknown): string | undefined {
+  const tagsStr = safeParseArray<{ label?: string; slug?: string }>(tagsRaw)
+    .map((t) => `${t?.label || ''} ${t?.slug || ''}`)
+    .join(' ');
+  const combined = `${titleEn} ${tagsStr}`.toLowerCase();
+  if (/\b(premier\s*league|epl)\b/.test(combined)) return 'EPL 英超';
+  if (/\b(champions\s*league|ucl)\b/.test(combined)) return 'UCL 欧冠';
+  if (/\b(la\s*liga)\b/.test(combined)) return 'La Liga 西甲';
+  if (/\b(serie\s*a)\b/.test(combined)) return 'Serie A 意甲';
+  if (/\b(bundesliga)\b/.test(combined)) return 'Bundesliga 德甲';
+  if (/\b(nba)\b/.test(combined)) return 'NBA';
+  if (/\b(nfl)\b/.test(combined)) return 'NFL';
+  if (/\b(nhl)\b/.test(combined)) return 'NHL';
+  if (/\b(mlb)\b/.test(combined)) return 'MLB';
+  if (/\b(ufc|mma)\b/.test(combined)) return 'UFC / MMA';
+  if (/\b(cs2|counter-strike)\b/.test(combined)) return 'CS2 Esports';
+  if (/\b(dota\s*2?)\b/.test(combined)) return 'Dota 2';
+  if (/\b(league\s*of\s*legends|lol|lpl|lck)\b/.test(combined)) return 'LoL Esports';
+  if (/\b(valorant)\b/.test(combined)) return 'Valorant';
+  if (/\b(atp|wta)\b/.test(combined)) return 'ATP / WTA';
+  return 'Sports';
 }
 
 function buildThreeWayTriadFromArrays(
@@ -486,25 +633,35 @@ function parseSportsMatchSignature(
   utcDate: string
 ): { key: string; cleanTitle: string } | null {
   const clean = normalizeEnKey(titleEn)
-    .replace(/\s*[-:|]\s*(moneyline|spread|total|over\/under|o\/u|handicap).*$/i, '')
+    .replace(/^(epl|ucl|nba|nfl|nhl|mlb|cs2|dota\s*2|lol|valorant|atp|wta)\s*[:|-]\s*/i, '')
+    .replace(/\s*[-:|]\s*(moneyline|spread|total|totals|over\/under|o\/u|handicap|bo3|bo5|map\s*\d+).*$/i, '')
     .replace(/\?$/, '')
     .trim();
   const vsMatch = clean.match(/^(.+?)\s+(?:vs\.?|v\.?|@)\s+(.+)$/i);
   if (!vsMatch) return null;
-  const teamA = vsMatch[1]
-    .replace(/^(will|can)\s+/i, '')
-    .trim()
-    .toLowerCase();
-  const teamB = vsMatch[2]
-    .replace(/\s+(on\s+20\d{2}.*|win.*)$/i, '')
-    .trim()
-    .toLowerCase();
+  const normTeam = (raw: string) =>
+    raw
+      .replace(/^(will|can)\s+/i, '')
+      .replace(/\s+\((?:bo3|bo5|[+-]?\d+(?:\.\d+)?)\)$/i, '')
+      .replace(/\s+(on\s+20\d{2}.*|win.*)$/i, '')
+      .replace(/\b(fc|cf|sc)\b/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+  const teamA = normTeam(vsMatch[1]);
+  const teamB = normTeam(vsMatch[2]);
   if (!teamA || !teamB) return null;
   const sortedPair = [teamA, teamB].sort().join('__');
   return {
     key: `${utcDate}::${sortedPair}`,
     cleanTitle: `${vsMatch[1].trim()} vs ${vsMatch[2].replace(/\s+on\s+20\d{2}.*$/i, '').trim()}`,
   };
+}
+
+function parseTimestampMs(raw: unknown): number | undefined {
+  if (typeof raw !== 'string' || !raw.trim()) return undefined;
+  const t = Date.parse(raw);
+  return Number.isFinite(t) ? t : undefined;
 }
 
 interface RawGammaMarket {
@@ -523,15 +680,18 @@ interface RawGammaMarket {
   closed?: unknown;
   endDate?: unknown;
   volume?: unknown;
+  volumeNum?: unknown;
 }
 
 interface RawGammaEvent {
   id?: unknown;
   slug?: unknown;
   title?: unknown;
+  category?: unknown;
   liquidity?: unknown;
   volume?: unknown;
   volume24hr?: unknown;
+  createdAt?: unknown;
   startDate?: unknown;
   eventDate?: unknown;
   endDate?: unknown;
@@ -555,8 +715,8 @@ export function parsePolymarketEventsPayload(rawPayload: unknown): PolymarketEve
     const titleEn = typeof ev.title === 'string' ? normalizeEnKey(ev.title) : '';
     if (!id || !titleEn) continue;
 
-    const category = classifyPolymarketEvent(titleEn, ev.tags);
-    if (!category) continue; // Strict exclusion of non-political crypto price bets
+    const category = classifyPolymarketEvent(titleEn, ev.tags, ev.category);
+    if (!category) continue; // Strictly excludes non-political crypto price bets
 
     const isSports = category === 'sports';
     const evOracle = detectOracleStatus(ev);
@@ -565,15 +725,12 @@ export function parsePolymarketEventsPayload(rawPayload: unknown): PolymarketEve
       ev.ended === true ||
       String(ev.umaResolutionStatus || '').toLowerCase() === 'resolved';
 
-    // Non-sports closed events stay filtered unless explicitly marked active
     if (ev.closed === true && !isSports) continue;
 
     const liquidityVal = safeNonNegNumber(ev.liquidity, 0);
-    const volumeVal = safeNonNegNumber(ev.volume, 0);
-    const volume24hr = safeNonNegNumber(ev.volume24hr, volumeVal);
-    const totalVolume = Math.max(volume24hr, volumeVal);
-    const liquidity = liquidityVal > 0 ? liquidityVal : Math.max(0, totalVolume * 0.12);
-    if (Math.max(liquidityVal, volumeVal) < 1000 && !isSports) continue;
+    const evVolumeVal = safeNonNegNumber(ev.volume, 0);
+    const volume24hr = safeNonNegNumber(ev.volume24hr, evVolumeVal);
+    if (Math.max(liquidityVal, evVolumeVal) < 1000 && !isSports) continue;
 
     const rawMarkets = Array.isArray(ev.markets)
       ? (ev.markets as RawGammaMarket[])
@@ -582,35 +739,178 @@ export function parsePolymarketEventsPayload(rawPayload: unknown): PolymarketEve
 
     const eventEndDate = formatPolymarketEndDate(ev.endDate || ev.eventDate || ev.startDate);
     const sportsUtcDate = formatPolymarketEndDate(ev.eventDate || ev.startDate || ev.endDate);
-    const relatedAssets = extractRelatedAssets(titleEn);
+    const sportsStartIso =
+      typeof (ev.eventDate || ev.startDate || ev.endDate) === 'string'
+        ? String(ev.eventDate || ev.startDate || ev.endDate)
+        : undefined;
+    const sportsLeague = isSports ? detectSportsLeague(titleEn, ev.tags) : undefined;
+    const listedAtMs =
+      parseTimestampMs(ev.startDate) ??
+      parseTimestampMs(ev.createdAt);
+    const relatedAssets = extractRelatedAssets(titleEn, category);
 
+    // Single Market Event: auto-expand if >= 3 outcomes
     if (rawMarkets.length === 1) {
       const m = rawMarkets[0];
-      if (!m) continue;
+      if (!m || (m.closed === true && !isSports)) continue;
+
       const mOracle = detectOracleStatus(m) || evOracle;
       const prices = safeParseArray<string | number>(m.outcomePrices);
       const outcomes = safeParseArray<string>(m.outcomes);
       const clobTokenIds = safeParseArray<string>(m.clobTokenIds).map(String);
       const positionIds = safeParseArray<string>(m.positionIds).map(String);
+      const tokenPool = clobTokenIds.length > 0 ? clobTokenIds : positionIds;
+      const oneDayChangePctPts = normalizeDeltaPctPts(m.oneDayPriceChange);
+      const mVol = safeNonNegNumber(m.volume ?? m.volumeNum, evVolumeVal);
+      const mEnd = formatPolymarketEndDate(m.endDate) || eventEndDate;
+      const sportsSig = isSports ? parseSportsMatchSignature(titleEn, sportsUtcDate) : null;
 
+      // Case A: Single market with >= 3 outcomes
+      if (outcomes.length >= 3 && prices.length >= 3) {
+        const threeWayTriad = buildThreeWayTriadFromArrays(outcomes, prices, oneDayChangePctPts);
+        if (isSports && threeWayTriad) {
+          const p0 = toFiniteNumber(prices[0]) ?? 0;
+          const isLocked = p0 <= 0.005 || p0 >= 0.995;
+          const isSettled =
+            evEnded ||
+            m.closed === true ||
+            isLocked ||
+            (sportsUtcDate !== '--' && sportsUtcDate < nowUtcDate);
+
+          const optLabel =
+            typeof m.groupItemTitle === 'string' && m.groupItemTitle.trim()
+              ? normalizeEnKey(m.groupItemTitle)
+              : extractConciseQuestionLabel(m.question, titleEn);
+
+          preliminary.push({
+            id,
+            slug: typeof ev.slug === 'string' ? ev.slug : id,
+            titleEn: sportsSig ? sportsSig.cleanTitle : titleEn,
+            category,
+            isBinary: false,
+            isTimeSeries: false,
+            isOracleVerifying: Boolean(mOracle),
+            oracleStatusLabel: mOracle ?? undefined,
+            isSettled,
+            listedAtMs,
+            sportsMatchKey: sportsSig?.key,
+            sportsUtcDate,
+            sportsStartIso,
+            sportsLeague,
+            mergedMarketCount: 1,
+            yesProb: threeWayTriad[0].prob,
+            oneDayChangePctPts,
+            volume24hr,
+            totalVolume: mVol,
+            liquidity: liquidityVal > 0 ? liquidityVal : Math.max(0, mVol * 0.12),
+            endDate: eventEndDate,
+            relatedAssets: [],
+            options: [
+              {
+                id: String(m.id || `${id}-m0`),
+                labelEn: optLabel === 'Yes' ? 'Match Winner (1X2)' : optLabel,
+                prob: threeWayTriad[0].prob,
+                noProb: Number((100 - threeWayTriad[0].prob).toFixed(1)),
+                oneDayChangePctPts,
+                endDate: mEnd,
+                volume: mVol,
+                timeOrderKey: null,
+                isOtherPlaceholder: false,
+                isOracleVerifying: Boolean(mOracle),
+                isSettled,
+                clobTokenIds: tokenPool.length > 0 ? tokenPool : undefined,
+                positionIds: positionIds.length > 0 ? positionIds : undefined,
+                threeWayTriad,
+              },
+            ],
+          });
+          continue;
+        }
+
+        // Expand >= 3 outcomes into multi-option list, filtering < 0.5% outcomes
+        const expandedOpts: PolymarketMarketOption[] = [];
+        const perOutcomeVol = outcomes.length > 0 ? mVol / outcomes.length : mVol;
+        for (let i = 0; i < outcomes.length; i += 1) {
+          const p = toFiniteNumber(prices[i]);
+          if (p === null || p < 0 || p > 1) continue;
+          if (p < 0.005) continue; // Filter < 0.5% invalid sub-items
+          const labelEn = normalizeEnKey(String(outcomes[i] || `Option ${i + 1}`));
+          const prob = Number((p * 100).toFixed(1));
+          const tok = tokenPool[i] ? [tokenPool[i]] : undefined;
+          expandedOpts.push({
+            id: `${String(m.id || id)}-o${i}`,
+            labelEn,
+            prob,
+            noProb: Number((100 - prob).toFixed(1)),
+            oneDayChangePctPts: i === 0 ? oneDayChangePctPts : null,
+            endDate: mEnd,
+            volume: Math.round(perOutcomeVol),
+            timeOrderKey: parseOptionChronoKey(labelEn),
+            isOtherPlaceholder: isOtherFieldOption(labelEn),
+            isOracleVerifying: Boolean(mOracle),
+            isSettled: m.closed === true,
+            clobTokenIds: tok,
+            positionIds: positionIds[i] ? [positionIds[i]] : undefined,
+          });
+        }
+
+        if (expandedOpts.length === 0) continue;
+        expandedOpts.sort((a, b) => {
+          if (a.isOtherPlaceholder !== b.isOtherPlaceholder) {
+            return a.isOtherPlaceholder ? 1 : -1;
+          }
+          return b.prob - a.prob;
+        });
+
+        const sumVol = expandedOpts.reduce((acc, o) => acc + safeNonNegNumber(o.volume, 0), 0);
+        const totalVol = sumVol > 0 ? sumVol : mVol;
+        preliminary.push({
+          id,
+          slug: typeof ev.slug === 'string' ? ev.slug : id,
+          titleEn: sportsSig ? sportsSig.cleanTitle : titleEn,
+          category,
+          isBinary: false,
+          isTimeSeries: false,
+          isOracleVerifying: Boolean(mOracle),
+          oracleStatusLabel: mOracle ?? undefined,
+          isSettled: evEnded || m.closed === true,
+          listedAtMs,
+          sportsMatchKey: sportsSig?.key,
+          sportsUtcDate: isSports ? sportsUtcDate : undefined,
+          sportsStartIso: isSports ? sportsStartIso : undefined,
+          sportsLeague,
+          mergedMarketCount: expandedOpts.length,
+          yesProb: expandedOpts[0].prob,
+          oneDayChangePctPts,
+          volume24hr,
+          totalVolume: totalVol,
+          liquidity: liquidityVal > 0 ? liquidityVal : Math.max(0, totalVol * 0.12),
+          endDate: eventEndDate,
+          relatedAssets,
+          options: expandedOpts,
+        });
+        continue;
+      }
+
+      // Case B: Standard single binary market (2 outcomes)
       const p = toFiniteNumber(prices[0]);
       if (p === null || p < 0 || p > 1) continue;
-      const isLocked = p <= 0.001 || p >= 0.999;
+      if (p < 0.005 && !isSports) continue; // Filter < 0.5% invalid sub-items
+      const isLocked = p <= 0.005 || p >= 0.995;
       if (isLocked && !isSports) continue;
 
       const yesProb = Number((p * 100).toFixed(1));
       const noProb = Number((100 - yesProb).toFixed(1));
-      const oneDayChangePctPts = normalizeDeltaPctPts(m.oneDayPriceChange);
-      const threeWayTriad = buildThreeWayTriadFromArrays(outcomes, prices, oneDayChangePctPts);
 
       const optLabel =
         typeof m.groupItemTitle === 'string' && m.groupItemTitle.trim()
           ? normalizeEnKey(m.groupItemTitle)
+          : isSports && outcomes[0] && outcomes[1]
+          ? `${normalizeEnKey(String(outcomes[0]))} vs ${normalizeEnKey(String(outcomes[1]))}`
           : outcomes[0]
           ? normalizeEnKey(String(outcomes[0]))
           : 'Yes';
 
-      const sportsSig = isSports ? parseSportsMatchSignature(titleEn, sportsUtcDate) : null;
       const isSettled =
         evEnded ||
         m.closed === true ||
@@ -621,37 +921,40 @@ export function parsePolymarketEventsPayload(rawPayload: unknown): PolymarketEve
         slug: typeof ev.slug === 'string' ? ev.slug : id,
         titleEn: sportsSig ? sportsSig.cleanTitle : titleEn,
         category,
-        isBinary: !threeWayTriad,
+        isBinary: !isSports,
         isTimeSeries: false,
         isOracleVerifying: Boolean(mOracle),
         oracleStatusLabel: mOracle ?? undefined,
         isSettled,
+        listedAtMs,
         sportsMatchKey: sportsSig?.key,
         sportsUtcDate: isSports ? sportsUtcDate : undefined,
+        sportsStartIso: isSports ? sportsStartIso : undefined,
+        sportsLeague,
         mergedMarketCount: 1,
         yesProb,
         oneDayChangePctPts,
         volume24hr,
-        totalVolume,
-        liquidity,
+        totalVolume: mVol,
+        liquidity: liquidityVal > 0 ? liquidityVal : Math.max(0, mVol * 0.12),
         endDate: eventEndDate,
         relatedAssets,
         options: [
           {
             id: String(m.id || `${id}-m0`),
             labelEn: optLabel,
+            marketGroupEn: isSports && outcomes[1] ? `${String(outcomes[0])}||${String(outcomes[1])}` : undefined,
             prob: yesProb,
             noProb,
             oneDayChangePctPts,
-            endDate: formatPolymarketEndDate(m.endDate) || eventEndDate,
-            volume: safeNonNegNumber(m.volume, totalVolume),
+            endDate: mEnd,
+            volume: mVol,
             timeOrderKey: parseOptionChronoKey(optLabel),
             isOtherPlaceholder: isOtherFieldOption(optLabel),
             isOracleVerifying: Boolean(mOracle),
             isSettled,
-            clobTokenIds: clobTokenIds.length > 0 ? clobTokenIds : undefined,
+            clobTokenIds: tokenPool.length > 0 ? tokenPool : undefined,
             positionIds: positionIds.length > 0 ? positionIds : undefined,
-            threeWayTriad,
           },
         ],
       });
@@ -665,7 +968,7 @@ export function parsePolymarketEventsPayload(rawPayload: unknown): PolymarketEve
     for (let idx = 0; idx < rawMarkets.length; idx += 1) {
       const m = rawMarkets[idx];
       if (!m) continue;
-      if (m.closed === true && !isSports) continue;
+      if (m.closed === true) continue; // Strictly filter closed sub-markets
 
       const mOracle = detectOracleStatus(m);
       if (mOracle === 'disputed') anyChildOracle = 'disputed';
@@ -675,10 +978,12 @@ export function parsePolymarketEventsPayload(rawPayload: unknown): PolymarketEve
       const outcomes = safeParseArray<string>(m.outcomes);
       const clobTokenIds = safeParseArray<string>(m.clobTokenIds).map(String);
       const positionIds = safeParseArray<string>(m.positionIds).map(String);
+      const tokenPool = clobTokenIds.length > 0 ? clobTokenIds : positionIds;
 
       const p = toFiniteNumber(prices[0]);
       if (p === null || p < 0 || p > 1) continue;
-      const isLocked = p <= 0.001 || p >= 0.999;
+      if (p < 0.005) continue; // Filter win rate < 0.5% invalid sub-items
+      const isLocked = p >= 0.995;
       if (isLocked && !isSports) continue;
 
       const labelEn =
@@ -694,16 +999,20 @@ export function parsePolymarketEventsPayload(rawPayload: unknown): PolymarketEve
       activeOptions.push({
         id: String(m.id || `${id}-m${idx}`),
         labelEn,
+        marketGroupEn:
+          isSports && outcomes[0] && outcomes[1] && !isDrawLabel(String(outcomes[0]))
+            ? `${String(outcomes[0])}||${String(outcomes[1])}`
+            : undefined,
         prob,
         noProb,
         oneDayChangePctPts,
         endDate: formatPolymarketEndDate(m.endDate) || eventEndDate,
-        volume: safeNonNegNumber(m.volume, 0),
+        volume: safeNonNegNumber(m.volume ?? m.volumeNum, 0),
         timeOrderKey: parseOptionChronoKey(labelEn),
         isOtherPlaceholder: isOtherFieldOption(labelEn),
         isOracleVerifying: Boolean(mOracle),
         isSettled: m.closed === true || isLocked,
-        clobTokenIds: clobTokenIds.length > 0 ? clobTokenIds : undefined,
+        clobTokenIds: tokenPool.length > 0 ? tokenPool : undefined,
         positionIds: positionIds.length > 0 ? positionIds : undefined,
         threeWayTriad,
       });
@@ -712,13 +1021,12 @@ export function parsePolymarketEventsPayload(rawPayload: unknown): PolymarketEve
     if (activeOptions.length === 0) continue;
 
     // Detect if 3 child markets represent a Soccer 3-Way Match (Home / Draw / Away)
-    let syntheticTriad: PolymarketThreeWayCell[] | undefined;
     if (isSports && activeOptions.length === 3) {
       const drawChild = activeOptions.find((o) => isDrawLabel(o.labelEn));
       if (drawChild) {
         const sides = activeOptions.filter((o) => o.id !== drawChild.id);
         if (sides.length === 2) {
-          syntheticTriad = [
+          const syntheticTriad: PolymarketThreeWayCell[] = [
             {
               role: 'home',
               labelEn: sides[0].labelEn,
@@ -738,10 +1046,13 @@ export function parsePolymarketEventsPayload(rawPayload: unknown): PolymarketEve
               oneDayChangePctPts: sides[1].oneDayChangePctPts,
             },
           ];
-          activeOptions[0] = {
+          const combinedVol = activeOptions.reduce((s, o) => s + o.volume, 0);
+          activeOptions.splice(0, activeOptions.length, {
             ...activeOptions[0],
+            labelEn: 'Match Winner (1X2)',
+            volume: combinedVol,
             threeWayTriad: syntheticTriad,
-          };
+          });
         }
       }
     }
@@ -752,7 +1063,7 @@ export function parsePolymarketEventsPayload(rawPayload: unknown): PolymarketEve
       activeOptions.length >= 2 &&
       chronoCount >= Math.max(2, Math.ceil(activeOptions.length * 0.6));
 
-    // Sort with Other / Field strictly pushed to bottom
+    // Sort with Other / Field placeholders strictly pushed to bottom
     activeOptions.sort((a, b) => {
       if (a.isOtherPlaceholder !== b.isOtherPlaceholder) {
         return a.isOtherPlaceholder ? 1 : -1;
@@ -766,6 +1077,13 @@ export function parsePolymarketEventsPayload(rawPayload: unknown): PolymarketEve
       }
       return b.prob - a.prob;
     });
+
+    const sumActiveVolume = activeOptions.reduce(
+      (acc, opt) => acc + safeNonNegNumber(opt.volume, 0),
+      0
+    );
+    const totalVolume = sumActiveVolume > 0 ? sumActiveVolume : Math.max(volume24hr, evVolumeVal);
+    const liquidity = liquidityVal > 0 ? liquidityVal : Math.max(0, totalVolume * 0.12);
 
     const isBinary =
       !isSports &&
@@ -790,8 +1108,11 @@ export function parsePolymarketEventsPayload(rawPayload: unknown): PolymarketEve
       isOracleVerifying: Boolean(anyChildOracle),
       oracleStatusLabel: anyChildOracle ?? undefined,
       isSettled,
+      listedAtMs,
       sportsMatchKey: sportsSig?.key,
       sportsUtcDate: isSports ? sportsUtcDate : undefined,
+      sportsStartIso: isSports ? sportsStartIso : undefined,
+      sportsLeague,
       mergedMarketCount: activeOptions.length,
       yesProb: activeOptions[0].prob,
       oneDayChangePctPts: activeOptions[0].oneDayChangePctPts,
@@ -804,7 +1125,7 @@ export function parsePolymarketEventsPayload(rawPayload: unknown): PolymarketEve
     });
   }
 
-  // Merge same-match Sports events by UTC Date + Sorted Matchup Teams
+  // Merge same-match Sports events by UTC Date + Normalized Matchup Teams
   const finalEvents: PolymarketEventItem[] = [];
   const sportsMergeMap = new Map<string, PolymarketEventItem>();
 
@@ -841,7 +1162,11 @@ export function parsePolymarketEventsPayload(rawPayload: unknown): PolymarketEve
       existing.options = dedupOpts;
       existing.mergedMarketCount += item.mergedMarketCount;
       existing.volume24hr = safeNonNegNumber(existing.volume24hr + item.volume24hr, 0);
-      existing.totalVolume = safeNonNegNumber(existing.totalVolume + item.totalVolume, 0);
+      const sumOptsVol = dedupOpts.reduce((acc, o) => acc + safeNonNegNumber(o.volume, 0), 0);
+      existing.totalVolume =
+        sumOptsVol > 0
+          ? sumOptsVol
+          : safeNonNegNumber(existing.totalVolume + item.totalVolume, 0);
       existing.liquidity = safeNonNegNumber(existing.liquidity + item.liquidity, 0);
       existing.isSettled = existing.isSettled && item.isSettled;
       existing.isOracleVerifying = existing.isOracleVerifying || item.isOracleVerifying;
@@ -853,7 +1178,7 @@ export function parsePolymarketEventsPayload(rawPayload: unknown): PolymarketEve
     finalEvents.push(mergedSport);
   }
 
-  // Sink settled/resolving sports matches to bottom, otherwise sort by 24h volume
+  // Sink settled/closing sports matches to bottom; sort active by 24h volume
   finalEvents.sort((a, b) => {
     if (a.category === 'sports' && b.category === 'sports' && a.isSettled !== b.isSettled) {
       return a.isSettled ? 1 : -1;
@@ -868,8 +1193,10 @@ export function parsePolymarketEventsPayload(rawPayload: unknown): PolymarketEve
 // 0ms Built-In High-Fidelity Snapshot (>=2 Complete Events for Politics, Economy, Tech, Sports)
 // -----------------------------------------------------------------------------
 
+const TEN_DAYS_MS = 10 * 24 * 60 * 60 * 1000;
+
 export const BUILTIN_POLYMARKET_SNAPSHOT: PolymarketEventItem[] = [
-  // POLITICS (3 events: includes Congress crypto regulation & Oracle Verifying & Other/Field)
+  // POLITICS (3 events: Congress crypto regulation binary, Tariff multi-option with Other, Oracle Verifying)
   {
     id: 'snap-pol-clarity-bill',
     slug: 'us-congress-clarity-crypto-bill-2026',
@@ -879,6 +1206,7 @@ export const BUILTIN_POLYMARKET_SNAPSHOT: PolymarketEventItem[] = [
     isTimeSeries: false,
     isOracleVerifying: false,
     isSettled: false,
+    listedAtMs: Date.now() - TEN_DAYS_MS,
     mergedMarketCount: 1,
     yesProb: 62.5,
     oneDayChangePctPts: 4.8,
@@ -886,7 +1214,10 @@ export const BUILTIN_POLYMARKET_SNAPSHOT: PolymarketEventItem[] = [
     totalVolume: 9_620_000,
     liquidity: 620_000,
     endDate: '2026-12-31',
-    relatedAssets: [{ label: 'XAU/USD', targetTab: 'metal', metalCode: 'AU' }],
+    relatedAssets: [
+      { label: 'XAU/USD', targetTab: 'metal', metalCode: 'AU' },
+      { label: 'NDX100', targetTab: 'index' },
+    ],
     options: [
       {
         id: 'snap-pol-clarity-m0',
@@ -912,6 +1243,7 @@ export const BUILTIN_POLYMARKET_SNAPSHOT: PolymarketEventItem[] = [
     isTimeSeries: false,
     isOracleVerifying: false,
     isSettled: false,
+    listedAtMs: Date.now() - TEN_DAYS_MS,
     mergedMarketCount: 4,
     yesProb: 46.2,
     oneDayChangePctPts: -3.4,
@@ -920,8 +1252,9 @@ export const BUILTIN_POLYMARKET_SNAPSHOT: PolymarketEventItem[] = [
     liquidity: 880_000,
     endDate: '2026-12-31',
     relatedAssets: [
-      { label: 'HG/Cu', targetTab: 'metal', metalCode: 'CU' },
+      { label: 'USD/CNH', targetTab: 'forex' },
       { label: 'XAU/USD', targetTab: 'metal', metalCode: 'AU' },
+      { label: 'NDX100', targetTab: 'index' },
     ],
     options: [
       {
@@ -988,6 +1321,7 @@ export const BUILTIN_POLYMARKET_SNAPSHOT: PolymarketEventItem[] = [
     isOracleVerifying: true,
     oracleStatusLabel: 'proposed',
     isSettled: false,
+    listedAtMs: Date.now() - TEN_DAYS_MS,
     mergedMarketCount: 1,
     yesProb: 54.0,
     oneDayChangePctPts: 9.2,
@@ -1021,16 +1355,17 @@ export const BUILTIN_POLYMARKET_SNAPSHOT: PolymarketEventItem[] = [
     ],
   },
 
-  // ECONOMY (3 events: FOMC multi-option, US CPI/Recession binary, Gold/Copper macro)
+  // ECONOMY (3 events: FOMC multi-option with Field, US Core CPI binary, LME Copper binary)
   {
     id: 'snap-econ-fed-dec',
     slug: 'fed-decision-december-2026',
-    titleEn: 'Fed FOMC Interest Rate Decision in December 2026',
+    titleEn: 'Federal Reserve FOMC Interest Rate Decision in December 2026',
     category: 'economy',
     isBinary: false,
     isTimeSeries: false,
     isOracleVerifying: false,
     isSettled: false,
+    listedAtMs: Date.now() - TEN_DAYS_MS,
     mergedMarketCount: 4,
     yesProb: 68.4,
     oneDayChangePctPts: 5.2,
@@ -1040,7 +1375,8 @@ export const BUILTIN_POLYMARKET_SNAPSHOT: PolymarketEventItem[] = [
     endDate: '2026-12-18',
     relatedAssets: [
       { label: 'XAU/USD', targetTab: 'metal', metalCode: 'AU' },
-      { label: 'XAG/USD', targetTab: 'metal', metalCode: 'AG' },
+      { label: 'NDX100', targetTab: 'index' },
+      { label: 'USD/CNH', targetTab: 'forex' },
     ],
     options: [
       {
@@ -1099,13 +1435,14 @@ export const BUILTIN_POLYMARKET_SNAPSHOT: PolymarketEventItem[] = [
   },
   {
     id: 'snap-econ-us-cpi',
-    slug: 'us-core-cpi-below-2-8-q1-2027',
+    slug: 'us-core-cpi-below-2-7-q1-2027',
     titleEn: 'Will U.S. Core CPI YoY print below 2.7% in Q1 2027?',
     category: 'economy',
     isBinary: true,
     isTimeSeries: false,
     isOracleVerifying: false,
     isSettled: false,
+    listedAtMs: Date.now() - TEN_DAYS_MS,
     mergedMarketCount: 1,
     yesProb: 41.8,
     oneDayChangePctPts: -2.6,
@@ -1115,12 +1452,8 @@ export const BUILTIN_POLYMARKET_SNAPSHOT: PolymarketEventItem[] = [
     endDate: '2027-03-31',
     relatedAssets: [
       { label: 'XAU/USD', targetTab: 'metal', metalCode: 'AU' },
-      {
-        label: 'WTI/Crude',
-        targetTab: 'energy',
-        energySubCategory: 'crude',
-        energySymbol: 'hf_CL',
-      },
+      { label: 'NDX100', targetTab: 'index' },
+      { label: 'USD/CNH', targetTab: 'forex' },
     ],
     options: [
       {
@@ -1140,13 +1473,14 @@ export const BUILTIN_POLYMARKET_SNAPSHOT: PolymarketEventItem[] = [
   },
   {
     id: 'snap-econ-gold-copper',
-    slug: 'gold-above-4800-or-copper-deficit-2027',
+    slug: 'lme-copper-exceed-13200-q1-2027',
     titleEn: 'Will LME Copper exceed $13,200/t before March 2027?',
     category: 'economy',
     isBinary: true,
     isTimeSeries: false,
     isOracleVerifying: false,
     isSettled: false,
+    listedAtMs: Date.now() - TEN_DAYS_MS,
     mergedMarketCount: 1,
     yesProb: 57.3,
     oneDayChangePctPts: 3.9,
@@ -1185,6 +1519,7 @@ export const BUILTIN_POLYMARKET_SNAPSHOT: PolymarketEventItem[] = [
     isTimeSeries: false,
     isOracleVerifying: false,
     isSettled: false,
+    listedAtMs: Date.now() - TEN_DAYS_MS,
     mergedMarketCount: 4,
     yesProb: 44.0,
     oneDayChangePctPts: 6.1,
@@ -1192,7 +1527,10 @@ export const BUILTIN_POLYMARKET_SNAPSHOT: PolymarketEventItem[] = [
     totalVolume: 16_400_000,
     liquidity: 920_000,
     endDate: '2027-01-31',
-    relatedAssets: [{ label: 'HG/Cu', targetTab: 'metal', metalCode: 'CU' }],
+    relatedAssets: [
+      { label: 'NDX100', targetTab: 'index' },
+      { label: 'HG/Cu', targetTab: 'metal', metalCode: 'CU' },
+    ],
     options: [
       {
         id: 'snap-tech-ai-1',
@@ -1257,6 +1595,7 @@ export const BUILTIN_POLYMARKET_SNAPSHOT: PolymarketEventItem[] = [
     isTimeSeries: false,
     isOracleVerifying: false,
     isSettled: false,
+    listedAtMs: Date.now() - TEN_DAYS_MS,
     mergedMarketCount: 1,
     yesProb: 71.2,
     oneDayChangePctPts: 1.9,
@@ -1265,8 +1604,8 @@ export const BUILTIN_POLYMARKET_SNAPSHOT: PolymarketEventItem[] = [
     liquidity: 380_000,
     endDate: '2027-01-25',
     relatedAssets: [
+      { label: 'NDX100', targetTab: 'index' },
       { label: 'HG/Cu', targetTab: 'metal', metalCode: 'CU' },
-      { label: 'LC/碳酸锂', targetTab: 'metal', metalCode: 'LC' },
     ],
     options: [
       {
@@ -1285,7 +1624,7 @@ export const BUILTIN_POLYMARKET_SNAPSHOT: PolymarketEventItem[] = [
     ],
   },
 
-  // SPORTS (3 cards: 3-way Soccer + merged NBA Spread/Total + Settled match at bottom)
+  // SPORTS (3 cards: 3-way Soccer + O/U merged, NBA Moneyline/Handicap/OverUnder merged, Settled 3-way Soccer at bottom)
   {
     id: 'snap-sports-arsenal-mancity',
     slug: 'epl-arsenal-vs-manchester-city-2026-12-16',
@@ -1295,8 +1634,11 @@ export const BUILTIN_POLYMARKET_SNAPSHOT: PolymarketEventItem[] = [
     isTimeSeries: false,
     isOracleVerifying: false,
     isSettled: false,
+    listedAtMs: Date.now() - TEN_DAYS_MS,
     sportsMatchKey: '2026-12-16::arsenal__manchester city',
     sportsUtcDate: '2026-12-16',
+    sportsStartIso: '2026-12-16T20:00:00Z',
+    sportsLeague: 'EPL 英超',
     mergedMarketCount: 2,
     yesProb: 43.5,
     oneDayChangePctPts: 2.1,
@@ -1327,8 +1669,8 @@ export const BUILTIN_POLYMARKET_SNAPSHOT: PolymarketEventItem[] = [
       },
       {
         id: 'snap-sports-ars-ou',
-        labelEn: 'Total Goals Over 2.5 (O/U 2.5)',
-        marketGroupEn: 'Totals',
+        labelEn: 'Over/Under 2.5 Total Goals',
+        marketGroupEn: 'Over 2.5||Under 2.5',
         prob: 58.2,
         noProb: 41.8,
         oneDayChangePctPts: 1.4,
@@ -1350,8 +1692,11 @@ export const BUILTIN_POLYMARKET_SNAPSHOT: PolymarketEventItem[] = [
     isTimeSeries: false,
     isOracleVerifying: false,
     isSettled: false,
+    listedAtMs: Date.now() - TEN_DAYS_MS,
     sportsMatchKey: '2026-12-17::boston celtics__los angeles lakers',
     sportsUtcDate: '2026-12-17',
+    sportsStartIso: '2026-12-17T03:00:00Z',
+    sportsLeague: 'NBA',
     mergedMarketCount: 3,
     yesProb: 64.0,
     oneDayChangePctPts: 1.8,
@@ -1363,8 +1708,8 @@ export const BUILTIN_POLYMARKET_SNAPSHOT: PolymarketEventItem[] = [
     options: [
       {
         id: 'snap-sports-nba-ml',
-        labelEn: 'Moneyline: Boston Celtics Win',
-        marketGroupEn: 'Moneyline',
+        labelEn: 'Moneyline: Boston Celtics vs Los Angeles Lakers',
+        marketGroupEn: 'Boston Celtics||Los Angeles Lakers',
         prob: 64.0,
         noProb: 36.0,
         oneDayChangePctPts: 1.8,
@@ -1377,8 +1722,8 @@ export const BUILTIN_POLYMARKET_SNAPSHOT: PolymarketEventItem[] = [
       },
       {
         id: 'snap-sports-nba-sp',
-        labelEn: 'Spread: Celtics -4.5',
-        marketGroupEn: 'Spread',
+        labelEn: 'Handicap: Celtics -4.5 vs Lakers +4.5',
+        marketGroupEn: 'Celtics -4.5||Lakers +4.5',
         prob: 51.6,
         noProb: 48.4,
         oneDayChangePctPts: -0.7,
@@ -1391,8 +1736,8 @@ export const BUILTIN_POLYMARKET_SNAPSHOT: PolymarketEventItem[] = [
       },
       {
         id: 'snap-sports-nba-ou',
-        labelEn: 'Total Points Over 223.5',
-        marketGroupEn: 'Totals',
+        labelEn: 'Over/Under 223.5 Total Points',
+        marketGroupEn: 'Over 223.5||Under 223.5',
         prob: 49.2,
         noProb: 50.8,
         oneDayChangePctPts: 0,
@@ -1414,8 +1759,11 @@ export const BUILTIN_POLYMARKET_SNAPSHOT: PolymarketEventItem[] = [
     isTimeSeries: false,
     isOracleVerifying: false,
     isSettled: true,
+    listedAtMs: Date.now() - TEN_DAYS_MS,
     sportsMatchKey: '2026-12-12::bayern munich__real madrid',
     sportsUtcDate: '2026-12-12',
+    sportsStartIso: '2026-12-12T20:00:00Z',
+    sportsLeague: 'UCL 欧冠',
     mergedMarketCount: 1,
     yesProb: 99.6,
     oneDayChangePctPts: 0,
@@ -1449,7 +1797,7 @@ export const BUILTIN_POLYMARKET_SNAPSHOT: PolymarketEventItem[] = [
 ];
 
 // -----------------------------------------------------------------------------
-// Fault-Tolerant Fetch Pipeline (3.5s Timeout + Offline Snapshot Fallback)
+// Fault-Tolerant Fetch Pipeline (3.5s Hard AbortController Timeout + Snapshot Fallback)
 // -----------------------------------------------------------------------------
 
 async function requestJsonViaFetch(
@@ -1457,6 +1805,14 @@ async function requestJsonViaFetch(
   timeoutMs: number,
   externalSignal?: AbortSignal
 ): Promise<unknown> {
+  if (isNativeCapacitor() && !url.startsWith('/')) {
+    const capJson = await nativeHttpGetJson(url, {
+      timeoutMs,
+      headers: { Accept: 'application/json' },
+    });
+    if (capJson !== null) return capJson;
+  }
+
   const controller = new AbortController();
   const onExternalAbort = () => controller.abort();
   if (externalSignal) {
@@ -1570,7 +1926,6 @@ function sanitizeHydratedEvent(raw: unknown): PolymarketEventItem | null {
   const rawCat = obj.category as PolymarketCardCategory;
   if (!titleEn || !id || !VALID_HYDRATED_CATEGORIES.has(rawCat)) return null;
 
-  // Enforce strict isolation even on hydrated snapshots
   const reClassified = classifyPolymarketEvent(
     titleEn,
     typeof obj.slug === 'string' && obj.slug ? [{ slug: obj.slug }] : []
@@ -1586,12 +1941,18 @@ function sanitizeHydratedEvent(raw: unknown): PolymarketEventItem | null {
 
   if (options.length === 0) return null;
 
-  const relatedAssets = Array.isArray(obj.relatedAssets)
-    ? obj.relatedAssets.filter(
-        (a): a is PolymarketRelatedAsset =>
-          Boolean(a && typeof a === 'object' && typeof (a as PolymarketRelatedAsset).label === 'string')
-      )
-    : extractRelatedAssets(titleEn);
+  const relatedAssets =
+    category === 'sports'
+      ? []
+      : Array.isArray(obj.relatedAssets) && obj.relatedAssets.length > 0
+      ? obj.relatedAssets.filter(
+          (a): a is PolymarketRelatedAsset =>
+            Boolean(a && typeof a === 'object' && typeof (a as PolymarketRelatedAsset).label === 'string')
+        )
+      : extractRelatedAssets(titleEn, category);
+
+  const sumVol = options.reduce((acc, o) => acc + safeNonNegNumber(o.volume, 0), 0);
+  const fallbackVol = safeNonNegNumber(obj.totalVolume, 0);
 
   return {
     id,
@@ -1601,9 +1962,19 @@ function sanitizeHydratedEvent(raw: unknown): PolymarketEventItem | null {
     isBinary: typeof obj.isBinary === 'boolean' ? obj.isBinary : options.length <= 1,
     isTimeSeries: Boolean(obj.isTimeSeries),
     isOracleVerifying: Boolean(obj.isOracleVerifying),
+    oracleStatusLabel:
+      obj.oracleStatusLabel === 'proposed' || obj.oracleStatusLabel === 'disputed'
+        ? obj.oracleStatusLabel
+        : undefined,
     isSettled: Boolean(obj.isSettled),
+    listedAtMs:
+      typeof obj.listedAtMs === 'number' && Number.isFinite(obj.listedAtMs)
+        ? obj.listedAtMs
+        : undefined,
     mergedMarketCount: Math.max(1, Math.floor(safeNonNegNumber(obj.mergedMarketCount, 1))),
     sportsUtcDate: typeof obj.sportsUtcDate === 'string' ? obj.sportsUtcDate : undefined,
+    sportsStartIso: typeof obj.sportsStartIso === 'string' ? obj.sportsStartIso : undefined,
+    sportsLeague: typeof obj.sportsLeague === 'string' ? obj.sportsLeague : undefined,
     sportsMatchKey: typeof obj.sportsMatchKey === 'string' ? obj.sportsMatchKey : undefined,
     yesProb: Math.min(100, Math.max(0, safeNonNegNumber(obj.yesProb, options[0].prob))),
     oneDayChangePctPts:
@@ -1611,7 +1982,7 @@ function sanitizeHydratedEvent(raw: unknown): PolymarketEventItem | null {
         ? obj.oneDayChangePctPts
         : null,
     volume24hr: safeNonNegNumber(obj.volume24hr, 0),
-    totalVolume: safeNonNegNumber(obj.totalVolume, 0),
+    totalVolume: sumVol > 0 ? sumVol : fallbackVol,
     liquidity: safeNonNegNumber(obj.liquidity, 0),
     endDate: typeof obj.endDate === 'string' && obj.endDate ? obj.endDate : 'TBD',
     relatedAssets,
@@ -1706,93 +2077,111 @@ function mergeWithSnapshotGuarantee(liveEvents: PolymarketEventItem[]): Polymark
 
 export async function fetchPolymarketMacroPulse(
   forceRefresh = false,
-  signal?: AbortSignal
+  externalSignal?: AbortSignal
 ): Promise<PolymarketFeedResult> {
-  const TIMEOUT_MS = 3500;
+  const HARD_TIMEOUT_MS = 3500;
+  const budgetController = new AbortController();
+  const hardTimer = globalThis.setTimeout(() => budgetController.abort(), HARD_TIMEOUT_MS);
+  const onExtAbort = () => budgetController.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) budgetController.abort();
+    else externalSignal.addEventListener('abort', onExtAbort, { once: true });
+  }
 
-  // Layer 1: Same-Origin Express /api/polymarket/events proxy
   try {
-    const apiUrl = `/api/polymarket/events${forceRefresh ? '?force=1' : ''}`;
-    const rawApi = await requestJsonViaFetch(apiUrl, TIMEOUT_MS, signal);
-    const parsedApi = parsePolymarketEventsPayload(rawApi);
-    if (parsedApi.length > 0) {
-      const guaranteed = mergeWithSnapshotGuarantee(parsedApi);
-      await savePolymarketSnapshotSafe(guaranteed, 'proxy');
+    // Layer 1: Same-Origin Express /api/polymarket/events proxy
+    if (!isNativeCapacitor() && !budgetController.signal.aborted) {
+      try {
+        const apiUrl = `/api/polymarket/events${forceRefresh ? '?force=1' : ''}`;
+        const rawApi = await requestJsonViaFetch(apiUrl, HARD_TIMEOUT_MS, budgetController.signal);
+        const parsedApi = parsePolymarketEventsPayload(rawApi);
+        if (parsedApi.length > 0) {
+          const guaranteed = mergeWithSnapshotGuarantee(parsedApi);
+          await savePolymarketSnapshotSafe(guaranteed, 'proxy');
+          return {
+            events: guaranteed,
+            sourceLayer: 'proxy',
+            isOfflineSnapshot: false,
+            fetchedAt: Date.now(),
+          };
+        }
+      } catch {}
+    }
+
+    // Layer 2: Direct Gamma API (/events?active=true&closed=false&limit=100)
+    if (!budgetController.signal.aborted) {
+      try {
+        const rawDirect = await requestJsonViaFetch(
+          POLYMARKET_GAMMA_EVENTS_URL,
+          HARD_TIMEOUT_MS,
+          budgetController.signal
+        );
+        const parsedDirect = parsePolymarketEventsPayload(rawDirect);
+        if (parsedDirect.length > 0) {
+          const guaranteed = mergeWithSnapshotGuarantee(parsedDirect);
+          await savePolymarketSnapshotSafe(guaranteed, 'direct');
+          return {
+            events: guaranteed,
+            sourceLayer: 'direct',
+            isOfflineSnapshot: false,
+            fetchedAt: Date.now(),
+          };
+        }
+      } catch {}
+    }
+
+    // Optional Edge Worker proxy
+    const workerBase = getConfiguredWorkerProxyBase();
+    if (workerBase && !budgetController.signal.aborted) {
+      const proxyUrl = `${workerBase}/polymarket/events?active=true&closed=false&order=volume24hr&ascending=false&limit=100`;
+      try {
+        const rawProxy = await requestJsonViaFetch(
+          proxyUrl,
+          HARD_TIMEOUT_MS,
+          budgetController.signal
+        );
+        const parsedProxy = parsePolymarketEventsPayload(rawProxy);
+        if (parsedProxy.length > 0) {
+          const guaranteed = mergeWithSnapshotGuarantee(parsedProxy);
+          await savePolymarketSnapshotSafe(guaranteed, 'proxy');
+          return {
+            events: guaranteed,
+            sourceLayer: 'proxy',
+            isOfflineSnapshot: false,
+            fetchedAt: Date.now(),
+          };
+        }
+      } catch {}
+    }
+
+    // Layer 3: IDB or Built-in Snapshot
+    const snapshot = await loadPolymarketSnapshotSafe();
+    if (snapshot && snapshot.events.length > 0) {
       return {
-        events: guaranteed,
-        sourceLayer: 'proxy',
-        isOfflineSnapshot: false,
-        fetchedAt: Date.now(),
+        events: mergeWithSnapshotGuarantee(snapshot.events),
+        sourceLayer: 'offline',
+        isOfflineSnapshot: true,
+        fetchedAt: snapshot.updatedAt || Date.now(),
       };
     }
-  } catch {}
 
-  if (signal?.aborted) {
     return {
       events: BUILTIN_POLYMARKET_SNAPSHOT,
       sourceLayer: 'offline',
       isOfflineSnapshot: true,
       fetchedAt: Date.now(),
     };
-  }
-
-  // Layer 2: Direct Gamma API (/events?active=true&closed=false&limit=100)
-  try {
-    const rawDirect = await requestJsonViaFetch(POLYMARKET_GAMMA_EVENTS_URL, TIMEOUT_MS, signal);
-    const parsedDirect = parsePolymarketEventsPayload(rawDirect);
-    if (parsedDirect.length > 0) {
-      const guaranteed = mergeWithSnapshotGuarantee(parsedDirect);
-      await savePolymarketSnapshotSafe(guaranteed, 'direct');
-      return {
-        events: guaranteed,
-        sourceLayer: 'direct',
-        isOfflineSnapshot: false,
-        fetchedAt: Date.now(),
-      };
+  } finally {
+    globalThis.clearTimeout(hardTimer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExtAbort);
     }
-  } catch {}
-
-  // Optional Edge Worker proxy
-  const workerBase = getConfiguredWorkerProxyBase();
-  if (workerBase && !signal?.aborted) {
-    const proxyUrl = `${workerBase}/polymarket/events?active=true&closed=false&order=volume24hr&ascending=false&limit=100`;
-    try {
-      const rawProxy = await requestJsonViaFetch(proxyUrl, TIMEOUT_MS, signal);
-      const parsedProxy = parsePolymarketEventsPayload(rawProxy);
-      if (parsedProxy.length > 0) {
-        const guaranteed = mergeWithSnapshotGuarantee(parsedProxy);
-        await savePolymarketSnapshotSafe(guaranteed, 'proxy');
-        return {
-          events: guaranteed,
-          sourceLayer: 'proxy',
-          isOfflineSnapshot: false,
-          fetchedAt: Date.now(),
-        };
-      }
-    } catch {}
   }
-
-  // Layer 3: IDB or Built-in Snapshot
-  const snapshot = await loadPolymarketSnapshotSafe();
-  if (snapshot && snapshot.events.length > 0) {
-    return {
-      events: mergeWithSnapshotGuarantee(snapshot.events),
-      sourceLayer: 'offline',
-      isOfflineSnapshot: true,
-      fetchedAt: snapshot.updatedAt || Date.now(),
-    };
-  }
-
-  return {
-    events: BUILTIN_POLYMARKET_SNAPSHOT,
-    sourceLayer: 'offline',
-    isOfflineSnapshot: true,
-    fetchedAt: Date.now(),
-  };
 }
 
 // -----------------------------------------------------------------------------
-// Detail Analytics: Historical Probability Curve, 1.5% Slippage Depth, 0.25x Kelly, 3 Risk Points
+// Detail Analytics: /prices-history (24H/7D/30D) + Fallback Curve, 15% Liquidity Depth,
+// +5% Edge 0.25x Kelly Cap (Max 5%), Spread Confidence & Cached Settlement Risk Controls
 // -----------------------------------------------------------------------------
 
 export interface ProbabilityCurvePoint {
@@ -1800,99 +2189,239 @@ export interface ProbabilityCurvePoint {
   prob: number;
 }
 
+const PRICES_HISTORY_CACHE = new Map<string, ProbabilityCurvePoint[]>();
+
 export function buildProbabilityCurvePoints(
-  event: PolymarketEventItem
+  event: PolymarketEventItem,
+  timeframe: PolymarketCurveTimeframe = '24H'
 ): ProbabilityCurvePoint[] {
   const endProb = Math.max(0.5, Math.min(99.5, safeNonNegNumber(event.yesProb, 50)));
-  const delta = event.oneDayChangePctPts ?? 0;
-  const startProb = Math.max(1, Math.min(99, endProb - delta));
+  const dailyDelta = event.oneDayChangePctPts ?? 0;
+  const horizonMultiplier = timeframe === '24H' ? 1 : timeframe === '7D' ? 2.1 : 3.2;
+  const startProb = Math.max(1.5, Math.min(98.5, endProb - dailyDelta * horizonMultiplier));
 
-  // Deterministic pseudo-noise seeded by event ID so background price updates don't cause jitter
   let hash = 0;
   for (let i = 0; i < event.id.length; i += 1) {
     hash = (hash * 31 + event.id.charCodeAt(i)) % 10000;
   }
 
-  const labels = ['-24h', '-20h', '-16h', '-12h', '-8h', '-4h', '现价'];
+  const labels =
+    timeframe === '24H'
+      ? ['-24h', '-20h', '-16h', '-12h', '-8h', '-4h', '现价']
+      : timeframe === '7D'
+      ? ['-7d', '-6d', '-5d', '-4d', '-3d', '-1d', '现价']
+      : ['-30d', '-25d', '-20d', '-15d', '-10d', '-5d', '现价'];
+
   const points: ProbabilityCurvePoint[] = [];
   for (let i = 0; i < labels.length; i += 1) {
     const t = i / (labels.length - 1);
-    const linear = startProb + (endProb - startProb) * t;
+    const smoothT = t * t * (3 - 2 * t);
+    const linear = startProb + (endProb - startProb) * smoothT;
     const wave =
       i === 0 || i === labels.length - 1
         ? 0
-        : Math.sin((i + (hash % 7)) * 1.45) * Math.max(0.6, Math.abs(delta) * 0.25);
+        : Math.sin((i + (hash % 7)) * 1.4) *
+          Math.max(0.5, Math.abs(dailyDelta) * (timeframe === '24H' ? 0.25 : 0.4));
     const val = Number(Math.max(0.5, Math.min(99.5, linear + wave)).toFixed(1));
     points.push({ timeLabel: labels[i], prob: val });
   }
   return points;
 }
 
+export async function fetchPolymarketPricesHistory(
+  event: PolymarketEventItem,
+  timeframe: PolymarketCurveTimeframe,
+  signal?: AbortSignal
+): Promise<{ points: ProbabilityCurvePoint[]; isLiveCurve: boolean }> {
+  const cacheKey = `${event.id}::${timeframe}`;
+  const cached = PRICES_HISTORY_CACHE.get(cacheKey);
+  if (cached && cached.length >= 2) {
+    return { points: cached, isLiveCurve: true };
+  }
+
+  const primaryOpt = event.options[0];
+  const tokenId = primaryOpt?.clobTokenIds?.[0] || primaryOpt?.positionIds?.[0] || '';
+  if (!tokenId) {
+    return { points: buildProbabilityCurvePoints(event, timeframe), isLiveCurve: false };
+  }
+
+  const interval = timeframe === '24H' ? '1d' : timeframe === '7D' ? '1w' : '1m';
+  const fidelity = timeframe === '24H' ? 60 : timeframe === '7D' ? 360 : 720;
+
+  const parseHistoryJson = (raw: unknown): ProbabilityCurvePoint[] | null => {
+    if (!raw || typeof raw !== 'object') return null;
+    const arr = (raw as { history?: unknown }).history;
+    if (!Array.isArray(arr) || arr.length < 2) return null;
+    const step = Math.max(1, Math.floor(arr.length / 8));
+    const sampled: Array<{ t: number; p: number }> = [];
+    for (let i = 0; i < arr.length; i += step) {
+      const item = arr[i] as { t?: unknown; p?: unknown };
+      const tNum = toFiniteNumber(item?.t);
+      const pNum = toFiniteNumber(item?.p);
+      if (tNum !== null && pNum !== null && pNum >= 0 && pNum <= 1) {
+        sampled.push({ t: tNum, p: pNum });
+      }
+    }
+    const last = arr[arr.length - 1] as { t?: unknown; p?: unknown };
+    const lastT = toFiniteNumber(last?.t);
+    const lastP = toFiniteNumber(last?.p);
+    if (lastT !== null && lastP !== null && (sampled.length === 0 || sampled[sampled.length - 1].t !== lastT)) {
+      sampled.push({ t: lastT, p: lastP });
+    }
+    if (sampled.length < 2) return null;
+
+    return sampled.map((pt, idx) => {
+      if (idx === sampled.length - 1) {
+        return { timeLabel: '现价', prob: Number((pt.p * 100).toFixed(1)) };
+      }
+      const d = new Date(pt.t * 1000);
+      const timeLabel =
+        timeframe === '24H'
+          ? `${String(d.getHours()).padStart(2, '0')}:00`
+          : `${d.getMonth() + 1}/${d.getDate()}`;
+      return { timeLabel, prob: Number((pt.p * 100).toFixed(1)) };
+    });
+  };
+
+  try {
+    if (!isNativeCapacitor()) {
+      const proxyRes = await requestJsonViaFetch(
+        `/api/polymarket/prices-history?market=${encodeURIComponent(tokenId)}&interval=${interval}&fidelity=${fidelity}`,
+        3500,
+        signal
+      );
+      const pts = parseHistoryJson(proxyRes);
+      if (pts) {
+        PRICES_HISTORY_CACHE.set(cacheKey, pts);
+        return { points: pts, isLiveCurve: true };
+      }
+    }
+  } catch {}
+
+  if (!signal?.aborted) {
+    try {
+      const directUrl = `https://clob.polymarket.com/prices-history?market=${encodeURIComponent(tokenId)}&interval=${interval}&fidelity=${fidelity}`;
+      const directRes = await requestJsonViaFetch(directUrl, 3500, signal);
+      const pts = parseHistoryJson(directRes);
+      if (pts) {
+        PRICES_HISTORY_CACHE.set(cacheKey, pts);
+        return { points: pts, isLiveCurve: true };
+      }
+    } catch {}
+  }
+
+  return { points: buildProbabilityCurvePoints(event, timeframe), isLiveCurve: false };
+}
+
 /**
- * Estimates executable USDC depth within a 1.5% price slippage tolerance band.
+ * Estimates executable USDC depth within 1.5% slippage tolerance (= 15% of active pool liquidity).
  */
-export function computeSlippageDepthUsd(liquidity: number, probPct: number): number {
+export function computeSlippageDepthUsd(liquidity: number, _probPct?: number): number {
   const safeLiq = safeNonNegNumber(liquidity, 0);
   if (safeLiq <= 0) return 0;
-  const p = Math.max(0.02, Math.min(0.98, safeNonNegNumber(probPct, 50) / 100));
-  // Depth factor tightens near extreme probabilities (p * (1 - p) peaks at 0.25)
-  const curvatureFactor = (4 * p * (1 - p)) * 0.55 + 0.15;
-  const depth = safeLiq * 0.045 * curvatureFactor;
+  const depth = safeLiq * 0.15;
   return Number.isFinite(depth) && depth >= 0 ? Math.round(depth) : 0;
 }
 
 /**
- * Computes 0.25x Fractional Kelly maximum position cap (% of research capital)
- * assuming a conservative +4.0 pct-pt informational edge benchmark.
+ * Computes 0.25x Fractional Kelly maximum risk budget cap (Max 5%)
+ * assuming a +5.0% subjective informational edge benchmark.
  */
 export function computeQuarterKellyCapPct(probPct: number): number {
   const pMarket = Math.max(0.02, Math.min(0.98, safeNonNegNumber(probPct, 50) / 100));
-  const assumedEdge = 0.04; // conservative 4% edge calibration
+  const assumedEdge = 0.05; // +5% subjective edge
   const pModel = Math.min(0.99, pMarket + assumedEdge);
   const fullKelly = (pModel - pMarket) / Math.max(0.02, 1 - pMarket);
-  const quarterKellyPct = Math.max(0.5, Math.min(12.5, fullKelly * 0.25 * 100));
+  const quarterKellyPct = Math.max(0.5, Math.min(5.0, fullKelly * 0.25 * 100));
   return Number(quarterKellyPct.toFixed(1));
 }
+
+export function computeSpreadConfidence(event: PolymarketEventItem): SpreadConfidenceInfo {
+  const liq = safeNonNegNumber(event.liquidity, 0);
+  const p = Math.max(0.02, Math.min(0.98, safeNonNegNumber(event.yesProb, 50) / 100));
+  const midFactor = Math.max(0.45, 4 * p * (1 - p));
+  const rawSpread = liq >= 800_000 ? 0.4 : liq >= 350_000 ? 0.8 : liq >= 120_000 ? 1.5 : 2.8;
+  const spreadCents = Number(Math.max(0.2, Math.min(5.5, rawSpread / midFactor)).toFixed(1));
+
+  if (liq >= 450_000 && spreadCents <= 1.2 && !event.isOracleVerifying) {
+    return {
+      spreadCents,
+      tier: 'high',
+      labelZhCn: `~${spreadCents}¢ · 高置信度`,
+      labelZhTw: `~${spreadCents}¢ · 高置信度`,
+      labelEn: `~${spreadCents}¢ · High Confidence`,
+    };
+  }
+  if (liq >= 150_000 && spreadCents <= 2.4) {
+    return {
+      spreadCents,
+      tier: 'medium',
+      labelZhCn: `~${spreadCents}¢ · 中等置信度`,
+      labelZhTw: `~${spreadCents}¢ · 中等置信度`,
+      labelEn: `~${spreadCents}¢ · Medium Confidence`,
+    };
+  }
+  return {
+    spreadCents,
+    tier: 'wide',
+    labelZhCn: `~${spreadCents}¢ · 点差偏宽`,
+    labelZhTw: `~${spreadCents}¢ · 點差偏寬`,
+    labelEn: `~${spreadCents}¢ · Wide Spread`,
+  };
+}
+
+const RISK_POINTS_CACHE = new Map<string, string[]>();
 
 export function buildSettlementRiskPoints(
   event: PolymarketEventItem,
   langMode: PolymarketLangMode
 ): string[] {
+  const cacheKey = `${event.id}::${langMode}::${event.isOracleVerifying ? '1' : '0'}::${event.isSettled ? '1' : '0'}`;
+  const hit = RISK_POINTS_CACHE.get(cacheKey);
+  if (hit) return hit;
+
+  const depthStr = formatPolymarketVolume(computeSlippageDepthUsd(event.liquidity, event.yesProb), langMode);
+  const kellyCap = computeQuarterKellyCapPct(event.yesProb);
+  let points: string[];
+
   if (langMode === 'en') {
-    return [
+    points = [
       event.isOracleVerifying
-        ? 'Oracle status is Proposed/Disputed — UMA optimistic oracle challenge window is active; avoid assuming finality.'
+        ? 'Oracle status is Proposed/Disputed — UMA optimistic oracle challenge window is active; trading is frozen.'
         : 'UMA Optimistic Oracle resolves via 2h challenge period; verify official resolution source wording before expiry.',
       event.isSettled
-        ? 'Event appears settled or in closing window — spreads widen sharply near 99%/1% boundary lock-in.'
+        ? 'Event appears settled or in closing window — spreads widen sharply near boundary lock-in.'
         : `Deadline (${event.endDate}) uses UTC midnight/official feed criteria; check edge-case ambiguity in original wording.`,
-      `Estimated 1.5% slippage executable depth is ${formatPolymarketVolume(computeSlippageDepthUsd(event.liquidity, event.yesProb), 'en')}; cap single exposure to <= ${computeQuarterKellyCapPct(event.yesProb)}% (0.25x Kelly).`,
+      `Estimated 1.5% slippage executable depth (15% liquidity) is ${depthStr}; 0.25x Kelly cap at +5% edge is ${kellyCap}% (Max 5%).`,
     ];
-  }
-  if (langMode === 'zh-TW') {
-    return [
+  } else if (langMode === 'zh-TW') {
+    points = [
       event.isOracleVerifying
-        ? '當前處於預言機核驗中（Proposed/Disputed），UMA 爭議挑戰期尚未終局，嚴禁提前計入確定收益。'
+        ? '當前處於預言機核驗中 · 交易凍結（Proposed/Disputed），UMA 爭議挑戰期尚未終局。'
         : 'UMA 樂觀預言機設有 2 小時爭議挑戰窗口，臨近結算務必核對英文原文定義的官方資料來源。',
       event.isSettled
         ? '該場次已完賽或進入結算收尾階段，盤口處於邊界鎖定區間，注意流動性撤單風險。'
         : `結算截止時間（${event.endDate}）以 UTC 時區與官方公告為準，需防範延期或口徑模糊引發的波動。`,
-      `目前 1.5% 滑點可吃深度約 ${formatPolymarketVolume(computeSlippageDepthUsd(event.liquidity, event.yesProb), 'zh-TW')}，建議單筆研究風險上限控制在 0.25× 凱利（${computeQuarterKellyCapPct(event.yesProb)}%）以內。`,
+      `1.5% 滑點可吃深度（15% 流動性）約 ${depthStr}；假設 +5% 主觀優勢下 0.25× 凱利風險上限為 ${kellyCap}%（Max 5%）。`,
+    ];
+  } else {
+    points = [
+      event.isOracleVerifying
+        ? '当前处于预言机核验中 · 交易冻结（Proposed/Disputed），UMA 争议挑战期尚未终局。'
+        : 'UMA 乐观预言机设有 2 小时争议挑战窗口，临近结算务必核对英文原文定义的官方数据源。',
+      event.isSettled
+        ? '该场次已完赛或进入结算收尾阶段，盘口处于边界锁定区间，注意流动性撤单与滑点风险。'
+        : `结算截止时间（${event.endDate}）以 UTC 时区与官方公告口径为准，防范延期或规则歧义波动。`,
+      `1.5% 滑点最大可吃深度（15% 流动性）约 ${depthStr}；假设 +5% 主观优势下 0.25× 凯利风险预算上限为 ${kellyCap}%（Max 5%）。`,
     ];
   }
-  return [
-    event.isOracleVerifying
-      ? '当前处于预言机核验中（Proposed/Disputed），UMA 争议挑战期尚未终局，严禁提前计入确定收益。'
-      : 'UMA 乐观预言机设有 2 小时争议挑战窗口，临近结算务必核对英文原文定义的官方数据源。',
-    event.isSettled
-      ? '该场次已完赛或进入结算收尾阶段，盘口处于边界锁定区间，注意流动性撤单与滑点风险。'
-      : `结算截止时间（${event.endDate}）以 UTC 时区与官方公告口径为准，防范延期或规则歧义波动。`,
-    `当前 1.5% 滑点可吃深度约 ${formatPolymarketVolume(computeSlippageDepthUsd(event.liquidity, event.yesProb), 'zh-CN')}，单笔风险上限建议不超过 0.25× 凯利（${computeQuarterKellyCapPct(event.yesProb)}%）。`,
-  ];
+
+  RISK_POINTS_CACHE.set(cacheKey, points);
+  return points;
 }
 
 // -----------------------------------------------------------------------------
-// Tier 1: Local Rules + Financial/Political/Sports Dictionary (0ms)
+// Tier 1: Local Rules + High-Frequency Financial/Political/Sports Dictionary (0ms)
 // -----------------------------------------------------------------------------
 
 const EXACT_OPTION_DICT: Record<string, string> = {
@@ -1950,10 +2479,12 @@ const ENTITY_PHRASE_PAIRS: Array<[string, string]> = [
   ['Premier League', '英超'],
   ['Champions League', '欧冠'],
   ['Match Winner (1X2)', '胜平负 (1X2)'],
-  ['Match Winner', '胜负盘'],
+  ['Match Winner', '独赢盘'],
   ['Total Points Over', '总分高于'],
   ['Total Goals Over', '总进球高于'],
-  ['Moneyline', '胜负盘'],
+  ['Over/Under', '大小盘'],
+  ['Moneyline', '独赢盘'],
+  ['Handicap', '让分盘'],
   ['Spread', '让分盘'],
   ['U.S. Congress', '美国国会'],
   ['United States', '美国'],
@@ -2124,7 +2655,7 @@ export function translateWithLocalFinanceDict(rawEn: string): string {
   let out = normalizeEnKey(rawEn);
 
   const fedMonth = out.match(
-    /^Fed(?:\s+FOMC)?\s+(?:Interest\s+Rate\s+)?Decision\s+in\s+(January|February|March|April|May|June|July|August|September|October|November|December)(?:\s+(20\d{2}))?\??$/i
+    /^(?:Fed|Federal\s+Reserve)(?:\s+FOMC)?\s+(?:Interest\s+Rate\s+)?Decision\s+in\s+(January|February|March|April|May|June|July|August|September|October|November|December)(?:\s+(20\d{2}))?\??$/i
   );
   if (fedMonth) {
     const mon = CN_MONTH_NAMES[fedMonth[1].toLowerCase()] || fedMonth[1];
@@ -2159,16 +2690,20 @@ export function calibrateSimplifiedFinanceTerms(zh: string): string {
 }
 
 // -----------------------------------------------------------------------------
-// Tier 2: Valid-Chinese-Only localStorage Cache + 3-Concurrency Translation Pool
+// Tier 2: 1500-Entry FIFO localStorage Translation Cache (`lang::rawText`)
 // -----------------------------------------------------------------------------
 
-const PM_LRU_MAX_ENTRIES = 800;
-const PM_MEMORY_LRU = new Map<string, string>();
+const PM_FIFO_MAX_ENTRIES = 1500;
+const PM_MEMORY_FIFO = new Map<string, string>(); // key: `${lang}::${rawEn}`
 let pmMemoryHydrated = false;
 let pmTranslateBreakerTripped = false;
 
 export function resetPolymarketTranslateBreaker(): void {
   pmTranslateBreakerTripped = false;
+}
+
+export function makeLangTextKey(lang: 'zh-CN' | 'zh-TW', rawEn: string): string {
+  return `${lang}::${normalizeEnKey(rawEn)}`;
 }
 
 export function isValidChineseTranslation(enKey: string, candidate: string): boolean {
@@ -2178,46 +2713,65 @@ export function isValidChineseTranslation(enKey: string, candidate: string): boo
   return /[\u4e00-\u9fa5]/.test(c);
 }
 
-function lruGetZh(key: string): string | undefined {
-  const hit = PM_MEMORY_LRU.get(key);
-  if (hit !== undefined) {
-    PM_MEMORY_LRU.delete(key);
-    PM_MEMORY_LRU.set(key, hit);
+function fifoSetTranslation(compositeKey: string, rawEn: string, translatedZh: string): void {
+  if (!isValidChineseTranslation(rawEn, translatedZh)) return;
+  if (PM_MEMORY_FIFO.has(compositeKey)) {
+    // Update in place (pure FIFO keeps insertion order unless evicted)
+    PM_MEMORY_FIFO.set(compositeKey, translatedZh);
+    return;
   }
-  return hit;
-}
-
-function lruSetValidZh(key: string, zhCn: string): void {
-  if (!isValidChineseTranslation(key, zhCn)) return;
-  if (PM_MEMORY_LRU.has(key)) {
-    PM_MEMORY_LRU.delete(key);
-  } else if (PM_MEMORY_LRU.size >= PM_LRU_MAX_ENTRIES) {
-    const oldestKey = PM_MEMORY_LRU.keys().next().value;
+  while (PM_MEMORY_FIFO.size >= PM_FIFO_MAX_ENTRIES) {
+    const oldestKey = PM_MEMORY_FIFO.keys().next().value;
     if (oldestKey !== undefined) {
-      PM_MEMORY_LRU.delete(oldestKey);
+      PM_MEMORY_FIFO.delete(oldestKey);
+    } else {
+      break;
     }
   }
-  PM_MEMORY_LRU.set(key, zhCn);
+  PM_MEMORY_FIFO.set(compositeKey, translatedZh);
 }
 
 export function loadValidZhCacheFromLocalStorage(): Map<string, string> {
   const out = new Map<string, string>();
   try {
     if (typeof localStorage === 'undefined') return out;
-    const raw = localStorage.getItem(POLYMARKET_ZH_DICT_LS_KEY);
-    if (!raw) return out;
-    const parsed = JSON.parse(raw) as unknown;
-    if (Array.isArray(parsed)) {
-      for (const pair of parsed) {
-        if (
-          Array.isArray(pair) &&
-          typeof pair[0] === 'string' &&
-          typeof pair[1] === 'string' &&
-          isValidChineseTranslation(pair[0], pair[1])
-        ) {
-          const calibrated = calibrateSimplifiedFinanceTerms(pair[1]);
-          lruSetValidZh(pair[0], calibrated);
-          out.set(pair[0], calibrated);
+    // Load new v2 FIFO cache (`lang::rawText`)
+    const rawV2 = localStorage.getItem(POLYMARKET_TRANSLATION_FIFO_LS_KEY);
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2) as unknown;
+      if (Array.isArray(parsed)) {
+        for (const pair of parsed) {
+          if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string') {
+            const sepIdx = pair[0].indexOf('::');
+            const rawEn = sepIdx > 0 ? pair[0].slice(sepIdx + 2) : pair[0];
+            if (isValidChineseTranslation(rawEn, pair[1])) {
+              PM_MEMORY_FIFO.set(pair[0], pair[1]);
+              if (pair[0].startsWith('zh-CN::')) {
+                out.set(rawEn, pair[1]);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Migrate legacy v1 cache cleanly into zh-CN:: & zh-TW::
+    const rawV1 = localStorage.getItem(POLYMARKET_ZH_DICT_LS_KEY);
+    if (rawV1) {
+      const parsed = JSON.parse(rawV1) as unknown;
+      if (Array.isArray(parsed)) {
+        for (const pair of parsed) {
+          if (
+            Array.isArray(pair) &&
+            typeof pair[0] === 'string' &&
+            typeof pair[1] === 'string' &&
+            isValidChineseTranslation(pair[0], pair[1])
+          ) {
+            const calibrated = calibrateSimplifiedFinanceTerms(pair[1]);
+            fifoSetTranslation(makeLangTextKey('zh-CN', pair[0]), pair[0], calibrated);
+            fifoSetTranslation(makeLangTextKey('zh-TW', pair[0]), pair[0], convertZhCnToZhTw(calibrated));
+            out.set(pair[0], calibrated);
+          }
         }
       }
     }
@@ -2229,14 +2783,16 @@ export function flushValidZhCacheToLocalStorage(): void {
   try {
     if (typeof localStorage === 'undefined') return;
     const validEntries: Array<[string, string]> = [];
-    for (const [k, v] of PM_MEMORY_LRU.entries()) {
-      if (isValidChineseTranslation(k, v)) {
+    for (const [k, v] of PM_MEMORY_FIFO.entries()) {
+      const sepIdx = k.indexOf('::');
+      const rawEn = sepIdx > 0 ? k.slice(sepIdx + 2) : k;
+      if (isValidChineseTranslation(rawEn, v)) {
         validEntries.push([k, v]);
       }
     }
     localStorage.setItem(
-      POLYMARKET_ZH_DICT_LS_KEY,
-      JSON.stringify(validEntries.slice(-PM_LRU_MAX_ENTRIES))
+      POLYMARKET_TRANSLATION_FIFO_LS_KEY,
+      JSON.stringify(validEntries.slice(-PM_FIFO_MAX_ENTRIES))
     );
   } catch {}
 }
@@ -2249,7 +2805,9 @@ async function hydrateMemoryDictOnce(): Promise<void> {
     const legacy = await loadAllTranslationCacheIdb();
     for (const [k, rec] of legacy.entries()) {
       if (rec?.zhCn && isValidChineseTranslation(k, rec.zhCn)) {
-        lruSetValidZh(k, calibrateSimplifiedFinanceTerms(rec.zhCn));
+        const cn = calibrateSimplifiedFinanceTerms(rec.zhCn);
+        fifoSetTranslation(makeLangTextKey('zh-CN', k), k, cn);
+        fifoSetTranslation(makeLangTextKey('zh-TW', k), k, convertZhCnToZhTw(cn));
       }
     }
   } catch {}
@@ -2271,20 +2829,35 @@ async function callSingleTranslateApi(
   if (!payload) return null;
 
   // Reuse project's existing /api/polymarket/translate proxy
+  if (!isNativeCapacitor()) {
+    try {
+      const apiRes = await fetchWithTimeout(
+        '/api/polymarket/translate',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: payload }),
+        },
+        timeoutMs
+      );
+      if (apiRes.ok) {
+        const parsed = (await apiRes.json()) as { ok?: boolean; translatedText?: string };
+        if (parsed.translatedText && isValidChineseTranslation(payload, parsed.translatedText)) {
+          return calibrateSimplifiedFinanceTerms(parsed.translatedText);
+        }
+      }
+    } catch {}
+  }
+
   try {
-    const apiRes = await fetchWithTimeout(
-      '/api/polymarket/translate',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: payload }),
-      },
-      timeoutMs
-    );
-    if (apiRes.ok) {
-      const parsed = (await apiRes.json()) as { ok?: boolean; translatedText?: string };
-      if (parsed.translatedText && isValidChineseTranslation(payload, parsed.translatedText)) {
-        return calibrateSimplifiedFinanceTerms(parsed.translatedText);
+    const gUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t&q=${encodeURIComponent(payload)}`;
+    const gJson = await nativeHttpGetJson<unknown>(gUrl, { timeoutMs });
+    if (Array.isArray(gJson) && Array.isArray(gJson[0])) {
+      const joined = (gJson[0] as Array<unknown>)
+        .map((seg) => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : ''))
+        .join('');
+      if (joined && isValidChineseTranslation(payload, joined)) {
+        return calibrateSimplifiedFinanceTerms(joined);
       }
     }
   } catch {}
@@ -2313,17 +2886,21 @@ async function callSingleTranslateApi(
   return null;
 }
 
+/**
+ * Batch adapter wrapping existing translation API with concurrency limit & race-condition guard.
+ */
 export async function resolveSimplifiedTranslations(
   events: PolymarketEventItem[],
   options: {
     translationEnabled: boolean;
+    targetLang?: PolymarketLangMode;
     sessionValid?: () => boolean;
     onPartialUpdate?: (zhCnMap: Map<string, string>) => void;
     maxTotalMs?: number;
   }
 ): Promise<Map<string, string>> {
   const resultMap = new Map<string, string>();
-  if (!options.translationEnabled) {
+  if (!options.translationEnabled || options.targetLang === 'en') {
     return resultMap;
   }
 
@@ -2352,16 +2929,17 @@ export async function resolveSimplifiedTranslations(
       continue;
     }
 
-    const lruHit = lruGetZh(key);
-    if (lruHit && isValidChineseTranslation(key, lruHit)) {
-      resultMap.set(key, lruHit);
+    const fifoHit = PM_MEMORY_FIFO.get(makeLangTextKey('zh-CN', key));
+    if (fifoHit && isValidChineseTranslation(key, fifoHit)) {
+      resultMap.set(key, fifoHit);
       continue;
     }
 
     const localBaseline = translateWithLocalFinanceDict(key);
     if (isValidChineseTranslation(key, localBaseline) && !needsRemoteTranslation(key, localBaseline)) {
       resultMap.set(key, localBaseline);
-      lruSetValidZh(key, localBaseline);
+      fifoSetTranslation(makeLangTextKey('zh-CN', key), key, localBaseline);
+      fifoSetTranslation(makeLangTextKey('zh-TW', key), key, convertZhCnToZhTw(localBaseline));
     } else {
       if (isValidChineseTranslation(key, localBaseline)) {
         resultMap.set(key, localBaseline);
@@ -2371,7 +2949,9 @@ export async function resolveSimplifiedTranslations(
   }
 
   if (options.onPartialUpdate) {
-    options.onPartialUpdate(new Map(resultMap));
+    if (!options.sessionValid || options.sessionValid()) {
+      options.onPartialUpdate(new Map(resultMap));
+    }
   }
 
   if (uncachedQueue.length === 0 || pmTranslateBreakerTripped) {
@@ -2405,13 +2985,15 @@ export async function resolveSimplifiedTranslations(
 
       const enKey = cappedItems[idx];
       const translated = await callSingleTranslateApi(enKey, 3500);
+      // Race-condition check: discard if toggle turned off or target language switched while awaiting
       if (options.sessionValid && !options.sessionValid()) return;
 
       if (translated && isValidChineseTranslation(enKey, translated)) {
         consecutiveFailures = 0;
         const cleanZh = calibrateSimplifiedFinanceTerms(translated);
         resultMap.set(enKey, cleanZh);
-        lruSetValidZh(enKey, cleanZh);
+        fifoSetTranslation(makeLangTextKey('zh-CN', enKey), enKey, cleanZh);
+        fifoSetTranslation(makeLangTextKey('zh-TW', enKey), enKey, convertZhCnToZhTw(cleanZh));
         dirtyCount += 1;
         maybeFlushUi(false);
       } else {
@@ -2466,6 +3048,9 @@ const S2T_HK_TW_PHRASES: Array<[RegExp, string]> = [
   [/软件/g, '軟體'],
   [/硬件/g, '硬體'],
   [/未列名群体/g, '未列名群體'],
+  [/独赢盘/g, '獨贏盤'],
+  [/让分盘/g, '讓分盤'],
+  [/大小盘/g, '大小盤'],
   [/阿森纳/g, '兵工廠'],
   [/曼城/g, '曼城'],
   [/皇家马德里/g, '皇家馬德里'],
@@ -2510,8 +3095,13 @@ export function localizePolymarketText(
   const key = normalizeEnKey(rawEn);
   if (!translationEnabled || langMode === 'en') return key;
 
+  if (langMode === 'zh-TW') {
+    const cachedTw = PM_MEMORY_FIFO.get(makeLangTextKey('zh-TW', key));
+    if (cachedTw && isValidChineseTranslation(key, cachedTw)) return cachedTw;
+  }
+
   const exactRule = tryZeroRequestRuleTranslate(key);
-  const cachedCn = zhCnMap.get(key) || lruGetZh(key);
+  const cachedCn = zhCnMap.get(key) || PM_MEMORY_FIFO.get(makeLangTextKey('zh-CN', key));
   const zhCn =
     cachedCn ||
     (exactRule && isValidChineseTranslation(key, exactRule) ? exactRule : '') ||

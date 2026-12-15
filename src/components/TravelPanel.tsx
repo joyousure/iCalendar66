@@ -653,8 +653,8 @@ export const TravelPanel: React.FC<TravelPanelProps> = ({
     async (forceClockRefresh = false) => {
       const seq = ++requestSeqRef.current;
 
-      if (forceClockRefresh) {
-        fetchLiveTravelSync(true).then((snap) => {
+      if (forceClockRefresh || !clockSync.isLive) {
+        fetchLiveTravelSync(forceClockRefresh).then((snap) => {
           if (requestSeqRef.current === seq) setClockSync(snap);
         });
       }
@@ -707,7 +707,7 @@ export const TravelPanel: React.FC<TravelPanelProps> = ({
         return;
       }
 
-      if (!railFrom || !railTo) {
+      if ((!railFrom || !railTo) && (!airFrom || !airTo)) {
         setIsQuerySyncing(false);
         return;
       }
@@ -762,12 +762,25 @@ export const TravelPanel: React.FC<TravelPanelProps> = ({
         }
       }
     },
-    [debouncedOrigin, debouncedDest, travelDate, clockSync.clockOffsetMs, lang]
+    [debouncedOrigin, debouncedDest, travelDate, clockSync.clockOffsetMs, clockSync.isLive, lang]
   );
 
   useEffect(() => {
     if (topTab !== 'intercity') return;
     void executeLiveRouteSync(false);
+  }, [topTab, executeLiveRouteSync]);
+
+  useEffect(() => {
+    const onGlobalLiveSync = () => {
+      void fetchLiveTravelSync(true).then(setClockSync);
+      if (topTab === 'intercity') {
+        void executeLiveRouteSync(true);
+      }
+    };
+    window.addEventListener('app-live-sync', onGlobalLiveSync);
+    return () => {
+      window.removeEventListener('app-live-sync', onGlobalLiveSync);
+    };
   }, [topTab, executeLiveRouteSync]);
 
   // Built-in rich static datasets
@@ -1664,12 +1677,23 @@ export const TravelPanel: React.FC<TravelPanelProps> = ({
           : `Cached · ${liveUpdatedHHMM}`,
       };
     }
+    if (clockSync.isLive && clockSync.syncedAt) {
+      return {
+        dotClass: 'bg-emerald-500',
+        textClass: 'text-emerald-700 dark:text-emerald-400',
+        label: isTw
+          ? `實時已同步 · ${clockSync.syncedAt}`
+          : isZh
+          ? `实时已同步 · ${clockSync.syncedAt}`
+          : `Live · ${clockSync.syncedAt}`,
+      };
+    }
     return {
       dotClass: 'bg-neutral-400 dark:bg-neutral-500',
       textClass: 'text-neutral-500 dark:text-neutral-400',
       label: isTw ? '離線時刻參考' : isZh ? '离线时刻参考' : 'Offline Ref',
     };
-  }, [bookingWindow, isQuerySyncing, liveRouteSource, liveUpdatedHHMM, isTw, isZh]);
+  }, [bookingWindow, isQuerySyncing, liveRouteSource, liveUpdatedHHMM, clockSync.isLive, clockSync.syncedAt, isTw, isZh]);
 
   const stationDatalistSuggestions = useMemo<TravelDirectoryHub[]>(
     () => [...RAIL_HUB_STATIONS.slice(0, 32), ...AIRPORT_HUB_DIRECTORY.slice(0, 24)],

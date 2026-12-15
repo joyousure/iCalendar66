@@ -14,7 +14,12 @@
  * - Unified `openAppDB()` offline snapshot cache (only persisted when all rates > 0 & finite)
  */
 
-import { fetchWithTimeout } from './network';
+import {
+  fetchWithTimeout,
+  isNativeCapacitor,
+  nativeHttpGetJson,
+  nativeHttpGetText,
+} from './network';
 import {
   kvCacheGet,
   kvCacheSet,
@@ -358,6 +363,26 @@ function areAllPositiveFinite(obj: Record<string, number>): boolean {
   return true;
 }
 
+async function fetchYahooFxChartSpot(symbol: 'CNH=X' | 'CNY=X'): Promise<number | null> {
+  const urls = isNativeCapacitor()
+    ? [`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=5m&range=1d`]
+    : [
+        `/api/yahoo/chart/${encodeURIComponent(symbol)}`,
+        `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=5m&range=1d`,
+      ];
+
+  for (const url of urls) {
+    try {
+      const json = await nativeHttpGetJson<{
+        chart?: { result?: Array<{ meta?: { regularMarketPrice?: unknown } }> };
+      }>(url, { timeoutMs: 4200 });
+      const raw = Number(json?.chart?.result?.[0]?.meta?.regularMarketPrice);
+      if (Number.isFinite(raw) && raw > 4 && raw < 12) return raw;
+    } catch {}
+  }
+  return null;
+}
+
 export async function fetchFourSourceForexDesk(
   forceRefresh = false,
   fallbackRates: Record<string, number>
@@ -366,39 +391,94 @@ export async function fetchFourSourceForexDesk(
   let cfetsJson: unknown = null;
   let bocHtml = '';
   let erApiJson: unknown = null;
+  let snapYahooCnh: number | null = null;
+  let snapYahooCny: number | null = null;
 
-  try {
-    const apiRes = await fetchWithTimeout(
-      `/api/forex/desk-snapshot${forceRefresh ? '?force=1' : ''}`,
-      { cache: 'no-store' },
-      7000
-    );
-    if (apiRes.ok) {
-      const snap = (await apiRes.json()) as {
-        sinaText?: string;
-        cfetsJson?: unknown;
-        bocHtml?: string;
-        erApiJson?: unknown;
-      };
-      if (typeof snap.sinaText === 'string') sinaText = snap.sinaText;
-      if (snap.cfetsJson) cfetsJson = snap.cfetsJson;
-      if (typeof snap.bocHtml === 'string') bocHtml = snap.bocHtml;
-      if (snap.erApiJson) erApiJson = snap.erApiJson;
-    }
-  } catch {}
-
-  if (!erApiJson) {
+  if (!isNativeCapacitor()) {
     try {
-      const cb = forceRefresh ? `?_t=${Date.now()}` : '';
-      const res = await fetchWithTimeout(`${ER_API_CNY_URL}${cb}`, { cache: 'no-store' }, 5500);
-      if (res.ok) erApiJson = await res.json();
+      const apiRes = await fetchWithTimeout(
+        `/api/forex/desk-snapshot${forceRefresh ? '?force=1' : ''}`,
+        { cache: 'no-store' },
+        9500
+      );
+      if (apiRes.ok) {
+        const snap = (await apiRes.json()) as {
+          sinaText?: string;
+          cfetsJson?: unknown;
+          bocHtml?: string;
+          erApiJson?: unknown;
+          yahooUsdcnh?: number | null;
+          yahooUsdcny?: number | null;
+        };
+        if (typeof snap.sinaText === 'string') sinaText = snap.sinaText;
+        if (snap.cfetsJson) cfetsJson = snap.cfetsJson;
+        if (typeof snap.bocHtml === 'string') bocHtml = snap.bocHtml;
+        if (snap.erApiJson) erApiJson = snap.erApiJson;
+        if (typeof snap.yahooUsdcnh === 'number' && snap.yahooUsdcnh > 4) snapYahooCnh = snap.yahooUsdcnh;
+        if (typeof snap.yahooUsdcny === 'number' && snap.yahooUsdcny > 4) snapYahooCny = snap.yahooUsdcny;
+      }
     } catch {}
+  }
+
+  // Native APK or proxy fallback: direct concurrent fetches via CapacitorHttp / browser fetch
+  const needSina = !sinaText || !/hq_str_fx_susdcnh\s*=\s*"[^"]*\d/i.test(sinaText);
+  const needCfets = !cfetsJson;
+  const needBoc = !bocHtml;
+  const needErApi = !erApiJson;
+
+  if (needSina || needCfets || needBoc || needErApi) {
+    const sinaHeaders = {
+      Referer: 'https://finance.sina.com.cn',
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+      Accept: '*/*',
+    };
+    const [directSina, directCfets, directBoc, directEr] = await Promise.all([
+      needSina && isNativeCapacitor()
+        ? nativeHttpGetText(
+            forceRefresh
+              ? `https://hq.sinajs.cn/rn=${Date.now()}/list=fx_susdcnh,fx_susdcny,fx_seurcny,fx_sgbpcny,fx_sjpycny,fx_shkdcny,fx_saudcny,fx_scadcny,fx_schfcny,fx_ssgdcny`
+              : SINA_FX_URL,
+            { headers: sinaHeaders, timeoutMs: 5500 }
+          )
+        : Promise.resolve(null),
+      needCfets ? nativeHttpGetJson(CFETS_CCPR_URL, { timeoutMs: 5000 }) : Promise.resolve(null),
+      needBoc && isNativeCapacitor()
+        ? nativeHttpGetText(BOC_WHPJ_URL, { timeoutMs: 5500 })
+        : Promise.resolve(null),
+      needErApi
+        ? nativeHttpGetJson(`${ER_API_CNY_URL}${forceRefresh ? `?_t=${Date.now()}` : ''}`, {
+            timeoutMs: 5500,
+          })
+        : Promise.resolve(null),
+    ]);
+    if (directSina && directSina.length > sinaText.length) sinaText = directSina;
+    if (!cfetsJson && directCfets) cfetsJson = directCfets;
+    if (!bocHtml && directBoc) bocHtml = directBoc;
+    if (!erApiJson && directEr) erApiJson = directEr;
   }
 
   const parsedSina = parseSinaFxStream(sinaText);
   const parsedCfets = parseCfetsCcprJson(cfetsJson);
   const parsedBoc = parseBocWhpjHtml(bocHtml);
   const parsedErApi = parseErApiCnyJson(erApiJson);
+
+  // Secondary Yahoo CNH=X / CNY=X bilateral spot recovery if Sina lacked CNH or CNY
+  let yahooCnh: number | null = snapYahooCnh;
+  let yahooCny: number | null = snapYahooCny;
+  if (!parsedSina.usdcnh || !parsedSina.spotCny.USD) {
+    const [yCnh, yCny] = await Promise.all([
+      !parsedSina.usdcnh && !yahooCnh ? fetchYahooFxChartSpot('CNH=X') : Promise.resolve(yahooCnh),
+      !parsedSina.spotCny.USD && !yahooCny ? fetchYahooFxChartSpot('CNY=X') : Promise.resolve(yahooCny),
+    ]);
+    yahooCnh = yCnh;
+    yahooCny = yCny;
+    if (yahooCny && !parsedSina.spotCny.USD) {
+      parsedSina.spotCny.USD = yahooCny;
+    }
+    if (yahooCnh && !parsedSina.usdcnh) {
+      parsedSina.usdcnh = yahooCnh;
+    }
+  }
 
   const hasSina = Object.keys(parsedSina.spotCny).length > 0 && (parsedSina.spotCny.USD ?? 0) > 0;
   const hasCfets = Object.keys(parsedCfets.midCny).length > 0;
@@ -453,16 +533,16 @@ export async function fetchFourSourceForexDesk(
     new Date(now).toISOString().slice(0, 10);
 
   // Strict bilateral Onshore CNY (fx_susdcny) vs Offshore CNH (fx_susdcnh) circuit-breaker
-  const liveSinaUsdcny = parsedSina.spotCny.USD ?? null;
-  const liveSinaUsdcnh = parsedSina.usdcnh ?? null;
+  const liveOnshoreUsdcny = parsedSina.spotCny.USD ?? parsedCfets.midCny.USD ?? null;
+  const liveOffshoreUsdcnh = parsedSina.usdcnh ?? yahooCnh ?? null;
   let bilateralUsdcny = converterUsdCny;
   let bilateralUsdcnh = 0;
   let bilateralValid = false;
   let bilateralIsCached = false;
 
-  if (isValidBilateralUsdCnyPair(liveSinaUsdcny, liveSinaUsdcnh)) {
-    bilateralUsdcny = liveSinaUsdcny!;
-    bilateralUsdcnh = liveSinaUsdcnh!;
+  if (isValidBilateralUsdCnyPair(liveOnshoreUsdcny, liveOffshoreUsdcnh)) {
+    bilateralUsdcny = liveOnshoreUsdcny!;
+    bilateralUsdcnh = liveOffshoreUsdcnh!;
     bilateralValid = true;
     bilateralIsCached = false;
     void kvCacheSet<BilateralCnySnapshot>(FX_BILATERAL_CACHE_KEY, {
@@ -479,6 +559,17 @@ export async function fetchFourSourceForexDesk(
       bilateralUsdcnh = cachedBi.usdcnh;
       bilateralValid = true;
       bilateralIsCached = true;
+    } else {
+      const idbSnap = await loadForexDeskSnapshotIdb<UnifiedForexDeskPayload>();
+      if (
+        idbSnap?.deskMeta &&
+        isValidBilateralUsdCnyPair(idbSnap.deskMeta.usdcny, idbSnap.deskMeta.usdcnh)
+      ) {
+        bilateralUsdcny = idbSnap.deskMeta.usdcny;
+        bilateralUsdcnh = idbSnap.deskMeta.usdcnh;
+        bilateralValid = true;
+        bilateralIsCached = true;
+      }
     }
   }
 

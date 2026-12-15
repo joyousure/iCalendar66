@@ -45,7 +45,7 @@ import type { MacroIndicator } from './financeService';
 import type { CalendarEvent } from '../types/calendar';
 import type { CountdownItem } from '../types/countdown';
 import { normalizeCountdownItem, normalizeCountdownList } from './countdownEngine';
-import { fetchWithTimeout } from './network';
+import { fetchWithTimeout, isNativeCapacitor, nativeHttpGetJson, nativeHttpGetText } from './network';
 
 export const DB_NAME = 'smartcal_offline_v1';
 export const DB_VERSION = 12;
@@ -1170,6 +1170,80 @@ export async function harvestAndCacheEnglishIdb(
 ): Promise<{ ok: boolean; pack: HarvestedEnglishPack | null }> {
   try {
     await requestPersistentStorage();
+
+    if (!isNativeCapacitor()) {
+      try {
+        const res = await fetchWithTimeout('/api/offline-pack/english-harvest', { cache: 'no-store' }, 12000);
+        if (res.ok) {
+          const json = (await res.json()) as {
+            ok?: boolean;
+            files?: Array<{
+              repo: 'lilinji/English' | 'mcxiaoxiao/openIELTS' | 'hefengxian/my-ielts';
+              filePath: string;
+              url: string;
+              ok: boolean;
+              bytes: number;
+              markdown: string;
+            }>;
+            sources?: Array<{
+              repo: 'lilinji/English' | 'mcxiaoxiao/openIELTS' | 'hefengxian/my-ielts';
+              url: string;
+              ok: boolean;
+              bytes: number;
+              fileCount: number;
+            }>;
+          };
+          if (json?.ok && Array.isArray(json.files) && json.files.length > 0) {
+            const { parseEnglishMarkdownDocument } = await import('../data/englishExpandedPack');
+            const notes: HarvestedEnglishNote[] = [];
+            const extraVocabMap = new Map<string, VaultVocabItem>();
+            const perRepoExtracted = new Map<string, number>();
+
+            for (const file of json.files) {
+              if (!file.markdown) continue;
+              const parsed = parseEnglishMarkdownDocument({
+                repo: file.repo,
+                filePath: file.filePath,
+                markdown: file.markdown,
+              });
+              notes.push(parsed.note);
+              for (const v of parsed.extractedVocab) {
+                const key = v.word.toLowerCase();
+                if (!extraVocabMap.has(key)) extraVocabMap.set(key, v);
+              }
+              perRepoExtracted.set(
+                file.repo,
+                (perRepoExtracted.get(file.repo) || 0) +
+                  parsed.extractedVocab.length +
+                  parsed.note.bulletPoints.length
+              );
+            }
+
+            const extraVocab = Array.from(extraVocabMap.values());
+            const sources = (json.sources || []).map((s) => ({
+              repo: s.repo,
+              url: s.url,
+              ok: s.ok,
+              bytes: s.bytes,
+              itemsExtracted: perRepoExtracted.get(s.repo) || s.fileCount,
+            }));
+            const pack: HarvestedEnglishPack = {
+              version: ENGLISH_PACK_VERSION,
+              syncedAt: Date.now(),
+              sources,
+              extraVocab,
+              notes,
+              totalBytes: sources.reduce((sum, s) => sum + s.bytes, 0),
+            };
+            if (notes.length > 0 || extraVocab.length > 0) {
+              await saveRemoteEnglishPackIdb(pack);
+              return { ok: true, pack };
+            }
+          }
+        }
+      } catch {}
+    }
+
     const targetRepos: Array<'lilinji/English' | 'mcxiaoxiao/openIELTS' | 'hefengxian/my-ielts'> = [
       'lilinji/English',
       'mcxiaoxiao/openIELTS',
@@ -1297,13 +1371,27 @@ export async function harvestAndCacheEnglishIdb(
 }
 
 export async function fetchSingleLawTextWithFallback(lawRefPath: string): Promise<string | null> {
+  if (!isNativeCapacitor()) {
+    try {
+      const apiRes = await fetchWithTimeout(
+        `/api/offline-pack/law-text?path=${encodeURIComponent(lawRefPath)}`,
+        { cache: 'no-store' },
+        7500
+      );
+      if (apiRes.ok) {
+        const json = (await apiRes.json()) as { ok?: boolean; markdown?: string };
+        if (json?.ok && typeof json.markdown === 'string' && json.markdown.length > 40) {
+          return json.markdown;
+        }
+      }
+    } catch {}
+  }
+
   try {
     const { getLawRefRawUrl } = await import('../data/lawsData');
-    const directRes = await fetch(getLawRefRawUrl(lawRefPath));
-    if (directRes.ok) {
-      const md = await directRes.text();
-      if (md && md.length > 40) return md;
-    }
+    const url = getLawRefRawUrl(lawRefPath);
+    const md = await nativeHttpGetText(url, { timeoutMs: 8500 });
+    if (md && md.length > 40) return md;
   } catch {}
 
   return null;
@@ -1332,61 +1420,131 @@ export async function harvestAndCacheLawsIdb(
   const extraDocuments: LawDocument[] = [];
   let catalogCount = 0;
 
-  try {
-    const treeRes = await fetch('https://api.github.com/repos/LawRefBook/Laws/git/trees/master?recursive=1', {
-      headers: { Accept: 'application/vnd.github+json' },
-    });
-    if (treeRes.ok) {
-      const treeJson = (await treeRes.json()) as {
-        tree?: Array<{ path?: string; type?: string }>;
-      };
-      const mdNodes = (treeJson.tree || []).filter(
-        (n) => n.type === 'blob' && typeof n.path === 'string' && /\.md$/i.test(n.path) && !n.path.endsWith('README.md')
+  let serverLawHarvested = false;
+  if (!isNativeCapacitor()) {
+    try {
+      const apiRes = await fetchWithTimeout(
+        `/api/offline-pack/laws-harvest${_force ? '?force=1' : ''}`,
+        { cache: 'no-store' },
+        9000
       );
-      catalogCount = mdNodes.length;
-      catalog = mdNodes.map((n) => {
-        const mdPath = n.path as string;
-        const parts = mdPath.split('/');
-        const folder = parts.length > 1 ? parts[0] : '综合法规';
-        const title = (parts[parts.length - 1] || mdPath).replace(/\.md$/i, '');
-        return {
-          path: mdPath,
-          title,
-          folder,
-          category: inferLawCategoryFromPath(mdPath),
+      if (apiRes.ok) {
+        const apiJson = (await apiRes.json()) as {
+          ok?: boolean;
+          catalogCount?: number;
+          catalog?: Array<{ path: string; title: string; folder: string }>;
+          fullTexts?: Record<string, string>;
         };
-      });
+        if (apiJson?.ok && Array.isArray(apiJson.catalog) && apiJson.catalog.length > 0) {
+          serverLawHarvested = true;
+          catalogCount = Number(apiJson.catalogCount) || apiJson.catalog.length;
+          catalog = apiJson.catalog.map((c) => ({
+            path: c.path,
+            title: c.title,
+            folder: c.folder || '综合法规',
+            category: inferLawCategoryFromPath(c.path),
+          }));
 
-      const knownPaths = new Set(baseDocs.map((d) => d.lawRefPath));
-      const knownTitles = new Set(baseDocs.map((d) => d.shortTitle));
-      const extraCandidates = catalog.filter((c) => !knownPaths.has(c.path) && !knownTitles.has(c.title)).slice(0, 10);
-      for (const catEntry of extraCandidates) {
-        if (extraDocuments.length >= 10) break;
-        const mdContent = await fetchSingleLawTextWithFallback(catEntry.path);
-        if (!mdContent || mdContent.length < 60) continue;
-        knownTitles.add(catEntry.title);
-        const safeId = `gh-law-${catEntry.path.replace(/[^a-zA-Z0-9\u4e00-\u9fa5]+/g, '-').slice(0, 48)}`;
-        const parsedArts = parseMarkdownToLawArticles(mdContent, safeId, 45);
-        if (parsedArts.length > 0) {
-          await saveLawFullTextIdb(safeId, mdContent);
-          newFullTexts[safeId] = { text: mdContent, cachedAt: Date.now() };
-          extraDocuments.push({
-            id: safeId,
-            title: catEntry.title.startsWith('中华人民共和国') ? catEntry.title : `中华人民共和国${catEntry.title}`,
-            shortTitle: catEntry.title,
-            category: catEntry.category,
-            scenarios: ['company'],
-            authority: '全国人大及其常委会 / 国务院（LawRefBook 收录）',
-            effectiveDate: '现行有效版（已本地离线缓存）',
-            lawRefPath: catEntry.path,
-            articlesCountHint: `共解析 ${parsedArts.length} 条全文索引`,
-            tags: [catEntry.folder || 'LawRefBook扩展库', '离线全文'],
-            articles: parsedArts,
-          });
+          const knownPaths = new Set(baseDocs.map((d) => d.lawRefPath));
+          const knownTitles = new Set(baseDocs.map((d) => d.shortTitle));
+          const preloaded = apiJson.fullTexts || {};
+
+          for (const doc of baseDocs) {
+            const matched = preloaded[doc.lawRefPath];
+            if (matched && matched.length > 40 && !newFullTexts[doc.id]) {
+              await saveLawFullTextIdb(doc.id, matched);
+              newFullTexts[doc.id] = { text: matched, cachedAt: Date.now() };
+            }
+          }
+
+          for (const catEntry of catalog) {
+            if (extraDocuments.length >= 12) break;
+            if (knownPaths.has(catEntry.path) || knownTitles.has(catEntry.title)) continue;
+            const mdContent = preloaded[catEntry.path];
+            if (!mdContent || mdContent.length < 60) continue;
+            knownTitles.add(catEntry.title);
+            const safeId = `gh-law-${catEntry.path.replace(/[^a-zA-Z0-9\u4e00-\u9fa5]+/g, '-').slice(0, 48)}`;
+            const parsedArts = parseMarkdownToLawArticles(mdContent, safeId, 45);
+            if (parsedArts.length > 0) {
+              await saveLawFullTextIdb(safeId, mdContent);
+              newFullTexts[safeId] = { text: mdContent, cachedAt: Date.now() };
+              extraDocuments.push({
+                id: safeId,
+                title: catEntry.title.startsWith('中华人民共和国') ? catEntry.title : `中华人民共和国${catEntry.title}`,
+                shortTitle: catEntry.title,
+                category: catEntry.category,
+                scenarios: ['company'],
+                authority: '全国人大及其常委会 / 国务院（LawRefBook 收录）',
+                effectiveDate: '现行有效版（已本地离线缓存）',
+                lawRefPath: catEntry.path,
+                articlesCountHint: `共解析 ${parsedArts.length} 条全文索引`,
+                tags: [catEntry.folder || 'LawRefBook扩展库', '离线全文'],
+                articles: parsedArts,
+              });
+            }
+          }
         }
       }
-    }
-  } catch {}
+    } catch {}
+  }
+
+  if (!serverLawHarvested) {
+    try {
+      const treeJson = await nativeHttpGetJson<{
+        tree?: Array<{ path?: string; type?: string }>;
+      }>('https://api.github.com/repos/LawRefBook/Laws/git/trees/master?recursive=1', {
+        timeoutMs: 8500,
+        headers: { Accept: 'application/vnd.github+json' },
+      });
+      if (treeJson) {
+        const mdNodes = (treeJson.tree || []).filter(
+          (n) => n.type === 'blob' && typeof n.path === 'string' && /\.md$/i.test(n.path) && !n.path.endsWith('README.md')
+        );
+        catalogCount = mdNodes.length;
+        catalog = mdNodes.map((n) => {
+          const mdPath = n.path as string;
+          const parts = mdPath.split('/');
+          const folder = parts.length > 1 ? parts[0] : '综合法规';
+          const title = (parts[parts.length - 1] || mdPath).replace(/\.md$/i, '');
+          return {
+            path: mdPath,
+            title,
+            folder,
+            category: inferLawCategoryFromPath(mdPath),
+          };
+        });
+
+        const knownPaths = new Set(baseDocs.map((d) => d.lawRefPath));
+        const knownTitles = new Set(baseDocs.map((d) => d.shortTitle));
+        const extraCandidates = catalog.filter((c) => !knownPaths.has(c.path) && !knownTitles.has(c.title)).slice(0, 10);
+        for (const catEntry of extraCandidates) {
+          if (extraDocuments.length >= 10) break;
+          const mdContent = await fetchSingleLawTextWithFallback(catEntry.path);
+          if (!mdContent || mdContent.length < 60) continue;
+          knownTitles.add(catEntry.title);
+          const safeId = `gh-law-${catEntry.path.replace(/[^a-zA-Z0-9\u4e00-\u9fa5]+/g, '-').slice(0, 48)}`;
+          const parsedArts = parseMarkdownToLawArticles(mdContent, safeId, 45);
+          if (parsedArts.length > 0) {
+            await saveLawFullTextIdb(safeId, mdContent);
+            newFullTexts[safeId] = { text: mdContent, cachedAt: Date.now() };
+            extraDocuments.push({
+              id: safeId,
+              title: catEntry.title.startsWith('中华人民共和国') ? catEntry.title : `中华人民共和国${catEntry.title}`,
+              shortTitle: catEntry.title,
+              category: catEntry.category,
+              scenarios: ['company'],
+              authority: '全国人大及其常委会 / 国务院（LawRefBook 收录）',
+              effectiveDate: '现行有效版（已本地离线缓存）',
+              lawRefPath: catEntry.path,
+              articlesCountHint: `共解析 ${parsedArts.length} 条全文索引`,
+              tags: [catEntry.folder || 'LawRefBook扩展库', '离线全文'],
+              articles: parsedArts,
+            });
+          }
+        }
+      }
+    } catch {}
+  }
 
   const allTargetDocs = [...baseDocs, ...extraDocuments];
   const missingDocs = allTargetDocs.filter((d) => !newFullTexts[d.id]);
@@ -2058,7 +2216,7 @@ export async function harvestLiveOpinionsIdb(
     paragraphsToSafeCleanHtml,
   } = scraperMod;
 
-  // Tier 1/2: Static ./data/opinions.json -> CDN & raw GitHub mirrors (8000ms timeout)
+  // Tier 1/2: Same-Origin /api/opinions/live -> Static ./data/opinions.json -> CDN & raw GitHub mirrors
   const runCloudJsonEngine = async (): Promise<{
     ok: boolean;
     articles: OpinionArticle[];
@@ -2066,7 +2224,18 @@ export async function harvestLiveOpinionsIdb(
     succeededUrl?: string;
     latencyMs: number;
   }> => {
-    const urls = ['./data/opinions.json', OPINIONS_JSON_PRIMARY_URL, OPINIONS_JSON_BACKUP_URL];
+    const apiQs = new URLSearchParams({
+      page: String(activePage),
+      zjxcPage: String(pageOverride && pageOverride >= 2 ? pageOverride : runZjxcPage),
+      yicaiPage: String(pageOverride && pageOverride >= 2 ? pageOverride : runYicaiPage),
+      ...(force ? { force: '1' } : {}),
+    });
+    const urls = [
+      ...(!isNativeCapacitor() ? [`/api/opinions/live?${apiQs.toString()}`] : []),
+      './data/opinions.json',
+      OPINIONS_JSON_PRIMARY_URL,
+      OPINIONS_JSON_BACKUP_URL,
+    ];
     const cacheBustSuffix = `?_t=${syncTs}`;
     const todayLocalYmd = (() => {
       const now = new Date();
@@ -2074,8 +2243,10 @@ export async function harvestLiveOpinionsIdb(
     })();
 
     for (const baseUrl of urls) {
+      const isApiOpinionsLive = baseUrl.startsWith('/api/opinions/live');
       const isLocalStatic = baseUrl.startsWith('./');
-      const requestUrl = isLocalStatic && !force ? baseUrl : `${baseUrl}${cacheBustSuffix}`;
+      const requestUrl =
+        isApiOpinionsLive || (isLocalStatic && !force) ? baseUrl : `${baseUrl}${cacheBustSuffix}`;
       const t0 = Date.now();
       try {
         let rawText = '';
@@ -2083,16 +2254,16 @@ export async function harvestLiveOpinionsIdb(
           const res = await fetchWithTimeout(
             requestUrl,
             {
-              cache: force ? 'no-store' : 'default',
+              cache: force || isApiOpinionsLive ? 'no-store' : 'default',
               headers: { Accept: 'application/json' },
             },
-            8000
+            isApiOpinionsLive ? 14000 : 8000
           );
           if (res.ok) {
             rawText = await res.text();
           }
         } catch {}
-        if (!rawText && !isLocalStatic) {
+        if (!rawText && !isLocalStatic && !isApiOpinionsLive) {
           rawText = await nativeFetchText(requestUrl, {
             accept: 'application/json,text/plain,*/*',
             timeoutMs: 8000,
@@ -2103,14 +2274,14 @@ export async function harvestLiveOpinionsIdb(
         const json = JSON.parse(rawText) as {
           ok?: boolean;
           syncedAt?: number;
+          fetchedAt?: number;
           articles?: unknown[];
         };
         if (json.ok === false || !Array.isArray(json.articles) || json.articles.length === 0) continue;
 
+        const rawTs = json.syncedAt ?? json.fetchedAt;
         const syncedAt =
-          typeof json.syncedAt === 'number' && Number.isFinite(json.syncedAt) && json.syncedAt > 0
-            ? json.syncedAt
-            : Date.now();
+          typeof rawTs === 'number' && Number.isFinite(rawTs) && rawTs > 0 ? rawTs : Date.now();
 
         const normalized: OpinionArticle[] = [];
         for (const raw of json.articles) {
@@ -2119,7 +2290,7 @@ export async function harvestLiveOpinionsIdb(
           const id = typeof r.id === 'string' ? r.id.trim().slice(0, 140) : '';
           const rawSourceId = typeof r.sourceId === 'string' ? r.sourceId.trim() : '';
           if (!id || !OPINIONS_ALLOWED_SOURCES.has(rawSourceId as OpinionSourceId)) continue;
-          if (!isLocalStatic && rawSourceId !== 'zaobao' && rawSourceId !== 'lifeweek') continue;
+          if (!isLocalStatic && !isApiOpinionsLive && rawSourceId !== 'zaobao' && rawSourceId !== 'lifeweek') continue;
           const sourceId = rawSourceId as OpinionSourceId;
           const sourceMeta = mod.OPINION_SOURCE_MAP[sourceId];
           const title = typeof r.title === 'string' ? r.title.trim() : '';
@@ -2215,13 +2386,14 @@ export async function harvestLiveOpinionsIdb(
     }
   }
 
-  // Dual-Engine 2: Native On-Device Direct Concurrent Scraping across ALL 6 outlets (with page & timestamp)
+  // Dual-Engine 2: Native On-Device Direct Concurrent Scraping
   const shouldRunNativeEngine =
     force ||
     !existingLive ||
     existingLive.articles.length === 0 ||
     Date.now() - (existingLive.syncedAt || 0) > 45 * 60 * 1000;
 
+  const isCapNative = isNativeCapacitor();
   const [cloudSettled, nativeSettled] = await Promise.allSettled([
     runCloudJsonEngine(),
     shouldRunNativeEngine
@@ -2232,6 +2404,7 @@ export async function harvestLiveOpinionsIdb(
           yicaiPage: pageOverride && pageOverride >= 2 ? pageOverride : runYicaiPage,
           scannedQiushiCatalogs: savedPageState.scannedQiushiCatalogs,
           knownUrlKeys: knownFullUrlKeys,
+          includeCloudOutlets: isCapNative,
           timestamp: syncTs,
         })
       : Promise.resolve({ articles: [], channelStatuses: [] }),
@@ -2521,8 +2694,47 @@ export async function fetchAndCacheOpinionDetailIdb(
     return { ok: true, fromCache: true, fullTextMap: existingMap };
   }
 
-  const { fetchOpinionDetailNative } = await import('./opinionsNativeScraper');
-  const detail = await fetchOpinionDetailNative(article);
+  let detail: {
+    paragraphs: string[];
+    cleanHtml: string;
+    publishedAt?: string;
+    author?: string;
+    title?: string;
+  } | null = null;
+
+  if (!isNativeCapacitor() && article.sourceUrl) {
+    try {
+      const qs = new URLSearchParams({
+        url: article.sourceUrl,
+        sourceId: article.sourceId,
+        title: article.title.slice(0, 120),
+      });
+      const res = await fetchWithTimeout(`/api/opinions/detail?${qs.toString()}`, { cache: 'no-store' }, 11000);
+      if (res.ok) {
+        const json = (await res.json()) as {
+          ok?: boolean;
+          detail?: {
+            paragraphs: string[];
+            cleanHtml: string;
+            publishedAt?: string;
+            author?: string;
+            title?: string;
+          } | null;
+        };
+        if (json?.ok && json.detail && Array.isArray(json.detail.paragraphs) && json.detail.paragraphs.length >= 2) {
+          detail = json.detail;
+        }
+      }
+    } catch {}
+  }
+
+  if (!detail) {
+    const { fetchOpinionDetailNative } = await import('./opinionsNativeScraper');
+    detail = await fetchOpinionDetailNative(article, {
+      allowDirectCloudOutlets: isNativeCapacitor(),
+    });
+  }
+
   if (!detail || detail.paragraphs.length < 2) {
     return { ok: false, fromCache: false };
   }

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { BACK_PRIORITY, useSystemBackLayer } from '../utils/systemBack';
+import { isNativeCapacitor, nativeHttpGetText } from '../utils/network';
 import { CircleCloseButton } from './IosNavChrome';
 
 const AU_PT_USD_OZ_TO_RMB_G = 0.03215075;
@@ -842,26 +843,58 @@ function parseLiveMetalQuotes(sinaText: string, tencentText = ''): ParsedLiveMet
   return hasAny ? { spotFx, domFutures, foreignPrimary, foreignSecondary, telemetry } : null;
 }
 
+const DIRECT_SINA_METAL_LIVE_URL =
+  'https://hq.sinajs.cn/list=fx_susdcnh,nf_AU0,nf_AG0,nf_CU0,nf_AL0,nf_ZN0,nf_NI0,nf_SN0,nf_LC0,nf_SI0,hf_GC,hf_SI,hf_XPT,hf_HG,hf_CAD,hf_AHD,hf_ZSD,hf_NID,hf_SND';
+const DIRECT_TENCENT_GFEX_METAL_URL = 'https://qt.gtimg.cn/q=r_LC0,r_SI0';
+
 async function fetchLiveMetalQuotes(): Promise<ParsedLiveMetalQuotes | null> {
-  const controller = new AbortController();
-  const timer = globalThis.setTimeout(() => controller.abort(), 8500);
+  if (!isNativeCapacitor()) {
+    const controller = new AbortController();
+    const timer = globalThis.setTimeout(() => controller.abort(), 8500);
+    try {
+      const resp = await fetch('/api/metal/live', {
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      if (resp.ok) {
+        const payload = (await resp.json()) as {
+          ok?: boolean;
+          sinaText?: string;
+          tencentText?: string;
+        };
+        if (payload && (payload.sinaText?.trim() || payload.tencentText?.trim())) {
+          const parsed = parseLiveMetalQuotes(payload.sinaText || '', payload.tencentText || '');
+          if (parsed) return parsed;
+        }
+      }
+    } catch {
+      // Fall through to direct/native fallback
+    } finally {
+      globalThis.clearTimeout(timer);
+    }
+  }
+
   try {
-    const resp = await fetch('/api/metal/live', {
-      cache: 'no-store',
-      signal: controller.signal,
-    });
-    if (!resp.ok) return null;
-    const payload = (await resp.json()) as {
-      ok?: boolean;
-      sinaText?: string;
-      tencentText?: string;
-    };
-    if (!payload) return null;
-    return parseLiveMetalQuotes(payload.sinaText || '', payload.tencentText || '');
+    const [sinaText, tencentText] = await Promise.all([
+      nativeHttpGetText(DIRECT_SINA_METAL_LIVE_URL, {
+        timeoutMs: 7500,
+        headers: {
+          Referer: 'https://finance.sina.com.cn',
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+          Accept: '*/*',
+        },
+      }),
+      nativeHttpGetText(DIRECT_TENCENT_GFEX_METAL_URL, {
+        timeoutMs: 6500,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+          Accept: '*/*',
+        },
+      }),
+    ]);
+    return parseLiveMetalQuotes(sinaText || '', tencentText || '');
   } catch {
     return null;
-  } finally {
-    globalThis.clearTimeout(timer);
   }
 }
 
@@ -1330,6 +1363,20 @@ export const MetalArbitrageTerminal: React.FC<MetalArbitrageTerminalProps> = ({
       void syncLiveFeed(undefined, false);
     }
   }, [refreshTrigger, syncLiveFeed]);
+
+  useEffect(() => {
+    const onGlobalLiveSync = () => {
+      void syncLiveFeed(undefined, true);
+    };
+    window.addEventListener('app-live-sync', onGlobalLiveSync);
+    const timer = window.setInterval(() => {
+      void syncLiveFeed(undefined, true);
+    }, 20000);
+    return () => {
+      window.removeEventListener('app-live-sync', onGlobalLiveSync);
+      window.clearInterval(timer);
+    };
+  }, [syncLiveFeed]);
 
   const handleResetBenchmark = useCallback(() => {
     const fresh = createDefaultBenchmarkState(state.darkMode);

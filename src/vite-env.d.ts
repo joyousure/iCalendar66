@@ -32,11 +32,59 @@ export interface SpeechRecognitionInstance {
 
 export type SpeechRecognitionConstructor = new () => SpeechRecognitionInstance;
 
+export interface CapacitorHttpRequestOptions {
+  url: string;
+  method?: string;
+  headers?: Record<string, string>;
+  data?: unknown;
+  params?: Record<string, string>;
+  connectTimeout?: number;
+  readTimeout?: number;
+  responseType?: 'text' | 'json' | 'blob' | 'arraybuffer';
+}
+
+export interface CapacitorHttpResponseLike {
+  status: number;
+  data: unknown;
+  headers?: Record<string, string>;
+  url?: string;
+}
+
+export interface CapacitorBridgeLike {
+  isNativePlatform?: () => boolean;
+  getPlatform?: () => string;
+  Plugins?: {
+    CapacitorHttp?: {
+      request?: (opts: CapacitorHttpRequestOptions) => Promise<CapacitorHttpResponseLike>;
+      get?: (opts: CapacitorHttpRequestOptions) => Promise<CapacitorHttpResponseLike>;
+      post?: (opts: CapacitorHttpRequestOptions) => Promise<CapacitorHttpResponseLike>;
+    };
+    App?: {
+      addListener?: (
+        eventName: 'backButton' | 'appStateChange',
+        listenerFunc: (event: { canGoBack?: boolean; isActive?: boolean }) => void
+      ) => Promise<{ remove: () => Promise<void> | void }> | { remove: () => Promise<void> | void };
+      exitApp?: () => Promise<void> | void;
+    };
+  };
+}
+
+export interface AndroidExploreSpeechBridge {
+  speak?: (text: string, lang: string, rate: number) => void;
+  stopTts?: () => void;
+  startRecognition?: (lang: string) => void;
+  stopRecognition?: () => void;
+}
+
 declare global {
   interface Window {
     webkitAudioContext?: typeof AudioContext;
     SpeechRecognition?: SpeechRecognitionConstructor;
     webkitSpeechRecognition?: SpeechRecognitionConstructor;
+    Capacitor?: CapacitorBridgeLike;
+    AndroidExploreSpeech?: AndroidExploreSpeechBridge;
+    __onNativeSpeech?: (transcript: string, isFinal?: boolean) => void;
+    __onNativeTts?: (status: 'start' | 'done' | 'error' | string) => void;
   }
 
   interface WindowEventMap {

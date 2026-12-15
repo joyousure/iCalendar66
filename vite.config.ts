@@ -3,13 +3,14 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-export default defineConfig(({ command }) => {
+export default defineConfig(({ command, mode }) => {
+  const isCapacitorBuild = mode === 'capacitor' || process.env.CAPACITOR_BUILD === '1';
   return {
     base: './',
     plugins: [
       react(),
       tailwindcss(),
-      ...(command === 'build'
+      ...(command === 'build' && !isCapacitorBuild
         ? [
             VitePWA({
               registerType: 'autoUpdate',

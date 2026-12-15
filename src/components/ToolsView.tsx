@@ -83,6 +83,9 @@ const LawsModal = lazy(() =>
   import('./LawsModal').then((m) => ({ default: m.LawsModal }))
 );
 import type { LawsInitialTarget } from './LawsModal';
+const GuanLanView = lazy(() =>
+  import('./GuanLanView').then((m) => ({ default: m.GuanLanView }))
+);
 import { CountdownView } from './CountdownView';
 import {
   Activity,
@@ -97,6 +100,7 @@ import {
 } from 'lucide-react';
 import { CircleCloseButton } from './IosNavChrome';
 import { ShimmerSkeleton } from './ShimmerSkeleton';
+import { ModuleErrorBoundary } from './ModuleErrorBoundary';
 
 interface ToolsViewProps {
   settings: AppSettings;
@@ -123,6 +127,7 @@ interface ToolsViewProps {
 export type ToolSubTab =
   | 'stocks'      // 📈 股市能源 (原股指金属)
   | 'macro'       // 📊 经济指标 (原宏观经济)
+  | 'guanlan'     // 🧭 观澜决策室
   | 'rates'       // 💰 存贷测算 (商贷/公积金/组合贷 + 提前还贷 + 分期明细)
   | 'forex'       // 💱 实时汇率 (原极简汇率)
   | 'travel'      // 🚄 交通出行 (高铁/航班/接驳 + 排序 + 经停)
@@ -405,6 +410,11 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
     refreshLiveMarkets(false);
     refreshBenchmarkRates(false);
     refreshLiveMacro(false);
+    loadOfflineCachedForexSnapshot().then((offlineSnap) => {
+      if (offlineSnap && !forexSnapshotRef.current?.deskMeta) {
+        setForexSnapshot(offlineSnap);
+      }
+    });
     fetchLiveForexRates().then(setForexSnapshot);
     let syncTimeoutId: number | null = null;
     const onGlobalSyncStart = () => {
@@ -420,11 +430,22 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
       setIsGlobalSyncing(false);
       setLiveQuotes(loadCachedMarketQuotes());
       setMacroIndicators(loadCachedMacroIndicators());
-      setForexSnapshot(loadCachedForexRates());
+      const latestForex = loadCachedForexRates();
+      setForexSnapshot(latestForex);
+      if (!latestForex.deskMeta) {
+        loadOfflineCachedForexSnapshot().then((off) => {
+          if (off) setForexSnapshot(off);
+        });
+      }
       const latestRates = loadCachedBenchmarkRates();
       const latestBig4 = loadCachedBig4DepositRates();
       setBenchmarkRates(latestRates);
       setBig4RatesSnapshot(latestBig4);
+      if (viewModeRef.current === 'detail') {
+        setEnergyRefreshSeq((s) => s + 1);
+        setMetalRefreshSeq((s) => s + 1);
+        setPolymarketRefreshSeq((s) => s + 1);
+      }
     };
     window.addEventListener('app-live-sync-start', onGlobalSyncStart);
     window.addEventListener('app-live-sync', onGlobalSync);
@@ -438,10 +459,18 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
   useEffect(() => {
     let cancelled = false;
     if (activeTab === 'stocks') {
-      refreshLiveMarkets(false);
-      fetchLiveForexRates().then((snap) => {
-        if (!cancelled) setForexSnapshot(snap);
-      });
+      if (marketCategoryTab === 'energy') {
+        setEnergyRefreshSeq((s) => s + 1);
+      } else if (marketCategoryTab === 'metal') {
+        setMetalRefreshSeq((s) => s + 1);
+      } else if (marketCategoryTab === 'wind') {
+        setPolymarketRefreshSeq((s) => s + 1);
+      } else {
+        refreshLiveMarkets(false);
+        fetchLiveForexRates().then((snap) => {
+          if (!cancelled) setForexSnapshot(snap);
+        });
+      }
     } else if (activeTab === 'macro') {
       refreshLiveMacro(false, true);
       refreshLiveMarkets(false);
@@ -451,28 +480,66 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
     } else if (activeTab === 'rates') {
       refreshBenchmarkRates(false, true);
     } else if (activeTab === 'forex') {
-      loadOfflineCachedForexSnapshot().then((offlineSnap) => {
-        if (!cancelled && offlineSnap && !forexSnapshotRef.current?.deskMeta) {
-          setForexSnapshot(offlineSnap);
-        }
-      });
-      fetchLiveForexRates().then((snap) => {
-        if (!cancelled) setForexSnapshot(snap);
-      });
+      if (!forexSnapshotRef.current?.deskMeta) {
+        loadOfflineCachedForexSnapshot().then((offlineSnap) => {
+          if (!cancelled && offlineSnap && !forexSnapshotRef.current?.deskMeta) {
+            setForexSnapshot(offlineSnap);
+          }
+        });
+      }
+      setIsForexRefreshing(true);
+      fetchLiveForexRates(true)
+        .then((snap) => {
+          if (!cancelled) setForexSnapshot(snap);
+        })
+        .finally(() => {
+          if (!cancelled) setIsForexRefreshing(false);
+        });
+    } else if (activeTab === 'travel') {
+      import('../utils/travelLiveSync')
+        .then((m) => m.fetchLiveTravelSync(false))
+        .catch(() => {});
+    } else if (activeTab === 'opinions') {
+      import('../utils/offlineDb')
+        .then((m) => m.harvestLiveOpinionsIdb(false))
+        .catch(() => {});
     }
     return () => {
       cancelled = true;
     };
-  }, [activeTab, viewMode, refreshLiveMarkets, refreshBenchmarkRates, refreshLiveMacro]);
+  }, [activeTab, marketCategoryTab, viewMode, refreshLiveMarkets, refreshBenchmarkRates, refreshLiveMacro]);
 
-  // Periodic live polling every 15s while viewing stocks
+  // Periodic live polling every 15s while viewing stocks/energy/metal/wind
   useEffect(() => {
-    if (activeTab !== 'stocks') return;
+    if (viewMode !== 'detail' || activeTab !== 'stocks') return;
     const timer = setInterval(() => {
-      refreshLiveMarkets(false);
+      if (marketCategoryTab === 'energy') {
+        setEnergyRefreshSeq((s) => s + 1);
+      } else if (marketCategoryTab === 'metal') {
+        setMetalRefreshSeq((s) => s + 1);
+      } else if (marketCategoryTab === 'wind') {
+        setPolymarketRefreshSeq((s) => s + 1);
+      } else {
+        refreshLiveMarkets(false);
+      }
     }, 15000);
     return () => clearInterval(timer);
-  }, [activeTab, refreshLiveMarkets]);
+  }, [viewMode, activeTab, marketCategoryTab, refreshLiveMarkets]);
+
+  // Periodic live polling every 25s while viewing forex so CNH/CNY spread & 4-source desk stay live
+  useEffect(() => {
+    if (viewMode !== 'detail' || activeTab !== 'forex') return;
+    let cancelled = false;
+    const timer = setInterval(() => {
+      fetchLiveForexRates(false).then((snap) => {
+        if (!cancelled) setForexSnapshot(snap);
+      });
+    }, 25000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [viewMode, activeTab]);
 
   const handleEnergySyncMetaChange = useCallback((syncing: boolean, updatedAt?: string) => {
     setIsEnergySyncing(syncing);
@@ -502,6 +569,15 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
         seq,
       });
       setMarketCategoryTab('energy');
+      return;
+    }
+    if (asset.targetTab === 'index') {
+      setMarketRegionTab('us');
+      setMarketCategoryTab('index');
+      return;
+    }
+    if (asset.targetTab === 'forex') {
+      setActiveTab('forex');
     }
   }, []);
 
@@ -1022,6 +1098,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
     () => [
       { id: 'stocks' as ToolSubTab, icon: '📈', label: ui.toolTabStocks },
       { id: 'macro' as ToolSubTab, icon: '📊', label: ui.toolTabMacro },
+      { id: 'guanlan' as ToolSubTab, icon: (<svg className="w-6 h-6 sm:w-9 sm:h-9 [@media(max-height:560px)]:w-[22px] [@media(max-height:560px)]:h-[22px] text-[#1E3A5F] dark:text-sky-300 mx-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5" /><ellipse cx="12" cy="12" rx="4.2" ry="9.5" /><path d="M2.8 12h18.4" /><polygon points="12,5.5 14,12 12,18.5 10,12" fill="currentColor" fillOpacity="0.18" /></svg>), label: '观澜' },
       { id: 'forex' as ToolSubTab, icon: '💱', label: ui.toolTabForex },
       { id: 'rates' as ToolSubTab, icon: '💰', label: ui.toolTabRates },
       { id: 'opinions' as ToolSubTab, icon: '📰', label: ui.toolTabOpinions },
@@ -1052,6 +1129,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
     activeTab === 'explore' ||
     activeTab === 'english' ||
     activeTab === 'laws' ||
+    activeTab === 'guanlan' ||
     Boolean(selectedQuote) ||
     (activeTab === 'opinions' && isOpinionsMobileReaderOpen) ||
     (activeTab === 'stocks' &&
@@ -1074,7 +1152,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
   const isOpinionsDetail = viewMode === 'detail' && activeTab === 'opinions';
   const isSpeedtestDetail = viewMode === 'detail' && activeTab === 'speedtest';
   const isFullWidthEmbeddedDetail =
-    viewMode === 'detail' && (activeTab === 'explore' || activeTab === 'laws');
+    viewMode === 'detail' && (activeTab === 'explore' || activeTab === 'laws' || activeTab === 'guanlan');
   const isStocksSplitDetail = viewMode === 'detail' && activeTab === 'stocks';
   const isEdgeToEdgeDetail =
     viewMode === 'detail' &&
@@ -1193,54 +1271,54 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
               </div>
 
               {/* 4-Segment Category Switcher (股市 | 能源 | 金属 | 风向) */}
-              <div className="grid grid-cols-4 gap-1 p-0.5 md:p-1 rounded-full bg-[#E5E5EA]/75 dark:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.08] w-full md:w-auto md:min-w-[360px] [@media(orientation:landscape)_and_(max-height:600px)]:w-auto [@media(orientation:landscape)_and_(max-height:600px)]:min-w-[320px] shrink-0">
+              <div className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden p-0.5 md:p-1 rounded-full bg-[#E5E5EA]/75 dark:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.08] w-full md:w-auto md:min-w-[360px] [@media(orientation:landscape)_and_(max-height:600px)]:w-auto [@media(orientation:landscape)_and_(max-height:600px)]:min-w-[320px] shrink-0">
                 <button
                   type="button"
                   onClick={() => setMarketCategoryTab('index')}
-                  className={`flex items-center justify-center gap-1 py-1 md:py-1 px-1.5 sm:px-3 rounded-full text-xs sm:text-[13px] transition-all cursor-pointer min-w-0 ${
+                  className={`flex-1 min-w-max whitespace-nowrap shrink-0 flex items-center justify-center gap-1 py-1 md:py-1 px-2 sm:px-3 rounded-full text-xs sm:text-[13px] transition-all cursor-pointer ${
                     marketCategoryTab === 'index'
                       ? 'bg-white text-neutral-950 dark:bg-[#3A3A3C] dark:text-white shadow-[0_1px_4px_rgba(0,0,0,0.08),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_4px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.12)] font-bold'
                       : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 font-semibold'
                   }`}
                 >
                   <Activity className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
-                  <span className="truncate">{ui.toolStocksCategory}</span>
+                  <span>{ui.toolStocksCategory}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setMarketCategoryTab('energy')}
-                  className={`flex items-center justify-center gap-1 py-1 md:py-1 px-1.5 sm:px-3 rounded-full text-xs sm:text-[13px] transition-all cursor-pointer min-w-0 ${
+                  className={`flex-1 min-w-max whitespace-nowrap shrink-0 flex items-center justify-center gap-1 py-1 md:py-1 px-2 sm:px-3 rounded-full text-xs sm:text-[13px] transition-all cursor-pointer ${
                     marketCategoryTab === 'energy'
                       ? 'bg-white text-neutral-950 dark:bg-[#3A3A3C] dark:text-white shadow-[0_1px_4px_rgba(0,0,0,0.08),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_4px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.12)] font-bold'
                       : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 font-semibold'
                   }`}
                 >
                   <Leaf className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
-                  <span className="truncate">{ui.toolEnergyCategory}</span>
+                  <span>{ui.toolEnergyCategory}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setMarketCategoryTab('metal')}
-                  className={`flex items-center justify-center gap-1 py-1 md:py-1 px-1.5 sm:px-3 rounded-full text-xs sm:text-[13px] transition-all cursor-pointer min-w-0 ${
+                  className={`flex-1 min-w-max whitespace-nowrap shrink-0 flex items-center justify-center gap-1 py-1 md:py-1 px-2 sm:px-3 rounded-full text-xs sm:text-[13px] transition-all cursor-pointer ${
                     marketCategoryTab === 'metal'
                       ? 'bg-white text-neutral-950 dark:bg-[#3A3A3C] dark:text-white shadow-[0_1px_4px_rgba(0,0,0,0.08),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_4px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.12)] font-bold'
                       : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 font-semibold'
                   }`}
                 >
                   <Award className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
-                  <span className="truncate">{ui.toolMetalsCategory}</span>
+                  <span>{ui.toolMetalsCategory}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setMarketCategoryTab('wind')}
-                  className={`flex items-center justify-center gap-1 py-1 md:py-1 px-1.5 sm:px-3 rounded-full text-xs sm:text-[13px] transition-all cursor-pointer min-w-0 ${
+                  className={`flex-1 min-w-max whitespace-nowrap shrink-0 flex items-center justify-center gap-1 py-1 md:py-1 px-2 sm:px-3 rounded-full text-xs sm:text-[13px] transition-all cursor-pointer ${
                     marketCategoryTab === 'wind'
                       ? 'bg-white text-neutral-950 dark:bg-[#3A3A3C] dark:text-white shadow-[0_1px_4px_rgba(0,0,0,0.08),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_4px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.12)] font-bold'
                       : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 font-semibold'
                   }`}
                 >
                   <TrendingUp className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
-                  <span className="truncate">{windTabLabel}</span>
+                  <span>{windTabLabel}</span>
                 </button>
               </div>
 
@@ -2327,6 +2405,13 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
               initialEntryRequest={lifeGuideRequestedEntry}
             />
           </Suspense>
+        )}
+        {activeTab === 'guanlan' && (
+          <ModuleErrorBoundary moduleName="观澜">
+            <Suspense fallback={<ShimmerSkeleton variant="card-grid" count={4} className="p-4" />}>
+              <GuanLanView onClose={closeToolDetail} onToast={showToast} />
+            </Suspense>
+          </ModuleErrorBoundary>
         )}
           </div>
         </div>

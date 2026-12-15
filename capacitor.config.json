@@ -1,0 +1,13 @@
+{
+  "appId": "com.smartcalendar.assistant",
+  "appName": "SmartCalendar",
+  "webDir": "dist",
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

@@ -457,8 +457,18 @@ export const OpinionsHubPanel: React.FC<OpinionsHubPanelProps> = ({
       if (updatedFtMap) setFullTextsMap(updatedFtMap);
       if (updatedReport) setStorageReport(updatedReport);
     })();
+    const onGlobalLiveSync = () => {
+      if (!active) return;
+      void harvestLiveOpinionsIdb(false).then((res) => {
+        if (!active) return;
+        if (res.archivePack?.articles) setArchivedArticles(res.archivePack.articles);
+        if (res.livePack) setLivePack(res.livePack);
+      });
+    };
+    window.addEventListener('app-live-sync', onGlobalLiveSync);
     return () => {
       active = false;
+      window.removeEventListener('app-live-sync', onGlobalLiveSync);
     };
   }, []);
 

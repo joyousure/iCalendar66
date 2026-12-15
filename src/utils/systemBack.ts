@@ -365,6 +365,30 @@ export function useSystemBackHost(options: { hapticsEnabled: boolean; isRtl: boo
 
     document.addEventListener('backbutton', handleHardwareBackButton);
 
+    let capacitorBackHandle: { remove: () => Promise<void> | void } | null = null;
+    let disposed = false;
+    const capApp = window.Capacitor?.Plugins?.App;
+    if (capApp?.addListener) {
+      const registerCapBack = async () => {
+        try {
+          const handle = await Promise.resolve(
+            capApp.addListener!('backButton', () => {
+              const handled = handleRootOrLayerBack('popstate');
+              if (!handled) {
+                void Promise.resolve(capApp.exitApp?.()).catch(() => {});
+              }
+            })
+          );
+          if (disposed) {
+            void Promise.resolve(handle?.remove?.()).catch(() => {});
+          } else {
+            capacitorBackHandle = handle || null;
+          }
+        } catch {}
+      };
+      void registerCapBack();
+    }
+
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing) return;
 
@@ -526,6 +550,8 @@ export function useSystemBackHost(options: { hapticsEnabled: boolean; isRtl: boo
     window.addEventListener('touchcancel', resetSwipe, { passive: true });
 
     return () => {
+      disposed = true;
+      void Promise.resolve(capacitorBackHandle?.remove?.()).catch(() => {});
       clearReleaseTimer();
       clearPostPopTimer();
       document.removeEventListener('backbutton', handleHardwareBackButton);

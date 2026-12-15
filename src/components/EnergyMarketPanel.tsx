@@ -288,6 +288,20 @@ export const EnergyMarketPanel: React.FC<EnergyMarketPanelProps> = ({
     }
   }, [subCategory, runEnergyFetch]);
 
+  useEffect(() => {
+    const onGlobalLiveSync = () => {
+      void runEnergyFetch();
+    };
+    window.addEventListener('app-live-sync', onGlobalLiveSync);
+    const timer = window.setInterval(() => {
+      void runEnergyFetch();
+    }, 20000);
+    return () => {
+      window.removeEventListener('app-live-sync', onGlobalLiveSync);
+      window.clearInterval(timer);
+    };
+  }, [runEnergyFetch]);
+
   // Trigger fresh fetch whenever user taps header Refresh
   const prevRefreshTriggerRef = useRef<number>(refreshTrigger);
   useEffect(() => {

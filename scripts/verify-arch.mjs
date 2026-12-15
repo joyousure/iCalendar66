@@ -22,7 +22,7 @@ function walkFiles(dir, exts, out = []) {
   return out;
 }
 
-// 1. Forbidden native/Capacitor & duplicate offline data paths (note: runtime-generated bun.lock is gitignored and never breaks builds)
+// 1. Forbidden native project directories & duplicate offline data paths (note: runtime-generated bun.lock is gitignored and never breaks builds)
 const forbiddenPaths = [
   'app',
   'android',
@@ -31,9 +31,7 @@ const forbiddenPaths = [
   'build.gradle.kts',
   'settings.gradle.kts',
   'gradle.properties',
-  'capacitor.config.json',
   'capacitor.config.ts',
-  '.github/workflows/build.yml',
   'services/opinions_flutter_client',
   'public/k12-data',
   'public/data/lifeGuideBook.json',
@@ -48,7 +46,7 @@ for (const rel of forbiddenPaths) {
   }
 }
 
-// 2. Pure-web package.json checks (no Capacitor packages or native build scripts)
+// 2. Pure-web package.json checks (ephemeral @capacitor/* is installed only in APK CI, never in package.json)
 const pkgPath = path.join(ROOT, 'package.json');
 const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
 for (const [name] of [
@@ -60,7 +58,7 @@ for (const [name] of [
   }
 }
 for (const scriptName of Object.keys(pkg.scripts || {})) {
-  if (scriptName.startsWith('cap:') || scriptName === 'build:cap') {
+  if (scriptName.startsWith('cap:')) {
     fail(`Native Capacitor script forbidden in pure-web package.json: ${scriptName}`);
   }
 }
@@ -71,11 +69,10 @@ if (!fs.existsSync(path.join(ROOT, 'src/utils/assetLoader.ts'))) {
   fail('Missing unified concurrency-safe loader: src/utils/assetLoader.ts');
 }
 
-// 3. Zero SimpleCalendar, Capacitor, or Android native bridge refs in src/ and root configs
+// 3. Zero SimpleCalendar or static @capacitor/* package imports in src/ and root configs
 const srcFiles = walkFiles(path.join(ROOT, 'src'), ['.ts', '.tsx', '.js', '.jsx']);
 const legacyBrandPattern = /SimpleCalendar|simplecalendar/i;
-const nativeBridgePattern =
-  /@capacitor\/|CapacitorHttp|isNativeCapacitor|capacitorBackButton|AndroidExploreSpeech|__onNativeSpeech|__onNativeTts/;
+const staticCapacitorImportPattern = /from\s+['"]@capacitor\/|import\s*\(\s*['"]@capacitor\//;
 
 for (const file of srcFiles) {
   const rel = path.relative(ROOT, file);
@@ -83,8 +80,8 @@ for (const file of srcFiles) {
   if (legacyBrandPattern.test(content)) {
     fail(`Legacy SimpleCalendar reference found in: ${rel}`);
   }
-  if (nativeBridgePattern.test(content)) {
-    fail(`Native/Capacitor bridge reference found in pure-web source: ${rel}`);
+  if (staticCapacitorImportPattern.test(content)) {
+    fail(`Static @capacitor/* package import forbidden in src/ (use window.Capacitor runtime bridge): ${rel}`);
   }
 }
 

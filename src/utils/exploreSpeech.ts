@@ -115,6 +115,11 @@ export function stopAllExploreSpeech(): void {
     activeSessionAbort = null;
   }
   try {
+    if (typeof window !== 'undefined' && window.AndroidExploreSpeech?.stopTts) {
+      window.AndroidExploreSpeech.stopTts();
+    }
+  } catch {}
+  try {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
@@ -126,6 +131,65 @@ export function stopAllExploreSpeech(): void {
       sharedAudio.load();
     } catch {}
   }
+}
+
+function tryAndroidNativeTts(
+  text: string,
+  accent: SpeechAccent,
+  rate: number,
+  isCancelled: () => boolean
+): Promise<'ok' | 'unsupported_or_failed'> {
+  return new Promise((resolve) => {
+    if (typeof window === 'undefined' || !window.AndroidExploreSpeech?.speak) {
+      resolve('unsupported_or_failed');
+      return;
+    }
+
+    let settled = false;
+    let started = false;
+    const prevHandler = window.__onNativeTts;
+
+    const finish = (status: 'ok' | 'unsupported_or_failed') => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(startTimer);
+      window.clearTimeout(maxTimer);
+      if (window.__onNativeTts === onNativeTts) {
+        window.__onNativeTts = prevHandler;
+      }
+      resolve(status);
+    };
+
+    const startTimer = window.setTimeout(() => {
+      if (!started) finish('unsupported_or_failed');
+    }, 1600);
+
+    const maxTimer = window.setTimeout(() => {
+      finish('ok');
+    }, Math.max(7000, text.length * 140));
+
+    const onNativeTts = (status: string) => {
+      if (isCancelled()) {
+        finish('ok');
+        return;
+      }
+      if (status === 'start') {
+        started = true;
+        window.clearTimeout(startTimer);
+      } else if (status === 'done') {
+        finish('ok');
+      } else if (status === 'error') {
+        finish('unsupported_or_failed');
+      }
+    };
+
+    window.__onNativeTts = onNativeTts;
+    try {
+      window.AndroidExploreSpeech.speak(text, accent, Math.min(1.5, Math.max(0.6, rate)));
+    } catch {
+      finish('unsupported_or_failed');
+    }
+  });
 }
 
 async function playAudioUrlChain(
@@ -298,6 +362,14 @@ export async function speakEnglishAudio({
   const isActuallyOffline =
     offlineMode || (typeof navigator !== 'undefined' && navigator.onLine === false);
 
+  // Tier 1: Native Android WebView TTS Bridge when running inside APK
+  const nativeResult = await tryAndroidNativeTts(cleanText, accent, rate, () => cancelled);
+  if (cancelled) return;
+  if (nativeResult === 'ok') {
+    onEnd?.('ok');
+    return;
+  }
+
   // Tier 2: Browser Web Speech API with voice & mobile queue hardening
   const webResult = await tryWebSpeechSynthesis(
     cleanText,
@@ -373,6 +445,10 @@ export async function startDialogueSession(
   let totalFrames = 0;
   let voicedFrames = 0;
 
+  let nativeRecActive = false;
+  const prevNativeSpeechHandler =
+    typeof window !== 'undefined' ? window.__onNativeSpeech : undefined;
+
   const cleanupStreams = () => {
     if (rafId) {
       window.cancelAnimationFrame(rafId);
@@ -381,6 +457,15 @@ export async function startDialogueSession(
     if (autoStopTimer) {
       window.clearTimeout(autoStopTimer);
       autoStopTimer = 0;
+    }
+    if (nativeRecActive) {
+      nativeRecActive = false;
+      try {
+        window.AndroidExploreSpeech?.stopRecognition?.();
+      } catch {}
+      if (typeof window !== 'undefined') {
+        window.__onNativeSpeech = prevNativeSpeechHandler;
+      }
     }
     if (speechRec?.stop) {
       try {
@@ -483,14 +568,22 @@ export async function startDialogueSession(
     } catch (err) {
       const name = (err as { name?: string })?.name || '';
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
-        finalize('permission_denied');
-        return { stop };
+        if (!window.AndroidExploreSpeech?.startRecognition) {
+          finalize('permission_denied');
+          return { stop };
+        }
       } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-        finalize('no_microphone');
-        return { stop };
+        if (!window.AndroidExploreSpeech?.startRecognition) {
+          finalize('no_microphone');
+          return { stop };
+        }
       }
     }
-  } else if (typeof window !== 'undefined' && !window.isSecureContext) {
+  } else if (
+    typeof window !== 'undefined' &&
+    !window.isSecureContext &&
+    !window.AndroidExploreSpeech?.startRecognition
+  ) {
     finalize('insecure_context');
     return { stop };
   }
@@ -550,10 +643,10 @@ export async function startDialogueSession(
     } catch {}
   }
 
-  // Step 2: Parallel Transcript Capture via Web SpeechRecognition
+  // Step 2: Parallel Transcript Capture via Native Android Speech Bridge or Web SpeechRecognition
   try {
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (SpeechRec) {
+    if (SpeechRec && stream) {
       const rec = new SpeechRec();
       rec.lang = opts.accent;
       rec.continuous = true;
@@ -572,6 +665,44 @@ export async function startDialogueSession(
       rec.onerror = () => {
         // Do not terminate MediaRecorder — user voice recording & acoustic fluency continue working
       };
+      rec.onend = () => {
+        if (!stopped && !stream) {
+          stop();
+        }
+      };
+      speechRec = rec;
+      rec.start();
+    } else if (window.AndroidExploreSpeech?.startRecognition) {
+      nativeRecActive = true;
+      window.__onNativeSpeech = (transcript: string, isFinal?: boolean) => {
+        if (stopped || completed) return;
+        const clean = (transcript || '').trim();
+        if (clean) {
+          activeTranscript = clean;
+          opts.onInterimTranscript?.(clean);
+        }
+        if (isFinal && !stream) {
+          stop();
+        }
+      };
+      window.AndroidExploreSpeech.startRecognition(opts.accent);
+    } else if (SpeechRec) {
+      const rec = new SpeechRec();
+      rec.lang = opts.accent;
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.onresult = (ev) => {
+        let combined = '';
+        for (let i = 0; i < ev.results.length; i += 1) {
+          const seg = ev.results[i]?.[0]?.transcript || '';
+          if (seg) combined += (combined ? ' ' : '') + seg;
+        }
+        if (combined.trim()) {
+          activeTranscript = combined.trim();
+          opts.onInterimTranscript?.(activeTranscript);
+        }
+      };
+      rec.onerror = () => {};
       rec.onend = () => {
         if (!stopped && !stream) {
           stop();

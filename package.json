@@ -8,6 +8,7 @@
     "dev": "tsx server.ts",
     "start": "node server.ts",
     "build": "node scripts/verify-arch.mjs && tsc && vite build",
+    "build:cap": "vite build --mode capacitor",
     "lint": "tsc --noEmit"
   },
   "keywords": [],

@@ -15,6 +15,7 @@ import {
   loadAllMarketQuotesStoreIdb,
   saveMarketQuotesBatchStoreIdb,
 } from './offlineDb';
+import { isNativeCapacitor, nativeHttpGetText } from './network';
 
 export type EnergySubCategory = 'crude' | 'gas' | 'coal_power' | 'new_energy';
 export type EnergyProtocol = 'sina_hf' | 'sina_gb' | 'sina_nf' | 'sina_stock' | 'yahoo';
@@ -572,6 +573,20 @@ async function fetchDirectText(
     throw new DOMException('Aborted', 'AbortError');
   }
 
+  if (!url.startsWith('/') && isNativeCapacitor()) {
+    const capText = await nativeHttpGetText(url, {
+      timeoutMs,
+      headers: {
+        Accept: '*/*',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        ...(referer ? { Referer: referer } : {}),
+      },
+    });
+    if (capText !== null && capText.length > 0) {
+      return capText;
+    }
+  }
+
   const controller = new AbortController();
   const onExternalAbort = () => controller.abort();
   if (signal) {
@@ -973,64 +988,70 @@ export async function fetchAllEnergyMarketQuotes(
 
   // 1. Primary Same-Origin Express Proxy `/api/energy/live` (referer-protected Sina + Tencent GFEX fallback)
   let proxyHandled = false;
-  try {
-    const qs = new URLSearchParams({
-      sina: allSinaCodes.join(','),
-      tencent: allTencentCodes.join(','),
-    });
-    const rawJson = await fetchDirectText(`/api/energy/live?${qs.toString()}`, {
-      charset: 'utf-8',
-      timeoutMs: 7500,
-      signal,
-    });
-    const parsedResp = JSON.parse(rawJson) as {
-      ok?: boolean;
-      sinaText?: string;
-      tencentText?: string;
-    };
-    if (parsedResp.sinaText) {
-      proxyHandled = true;
-      for (const rawLine of parsedResp.sinaText.split(';')) {
-        const match = rawLine.match(/var\s+hq_str_([a-zA-Z0-9_]+)\s*=\s*"([^"]*)"/);
-        if (!match) continue;
-        const code = match[1];
-        const inst = bySinaCode.get(code);
-        if (!inst) continue;
-        const parsed = parseSinaQuoteLine(code, match[2], inst, updatedAt, nowMs);
-        if (parsed && parsed.price > 0) {
-          sinaSucceededCount += 1;
-          merged[inst.symbol] = {
-            ...merged[inst.symbol],
-            ...parsed,
-          };
+  let tencentSucceededCount = 0;
+  if (!isNativeCapacitor()) {
+    try {
+      const qs = new URLSearchParams({
+        sina: allSinaCodes.join(','),
+        tencent: allTencentCodes.join(','),
+      });
+      const rawJson = await fetchDirectText(`/api/energy/live?${qs.toString()}`, {
+        charset: 'utf-8',
+        timeoutMs: 7500,
+        signal,
+      });
+      const parsedResp = JSON.parse(rawJson) as {
+        ok?: boolean;
+        sinaText?: string;
+        tencentText?: string;
+      };
+      if (parsedResp.sinaText) {
+        for (const rawLine of parsedResp.sinaText.split(';')) {
+          const match = rawLine.match(/var\s+hq_str_([a-zA-Z0-9_]+)\s*=\s*"([^"]*)"/);
+          if (!match) continue;
+          const code = match[1];
+          const inst = bySinaCode.get(code);
+          if (!inst) continue;
+          const parsed = parseSinaQuoteLine(code, match[2], inst, updatedAt, nowMs);
+          if (parsed && parsed.price > 0) {
+            sinaSucceededCount += 1;
+            merged[inst.symbol] = {
+              ...merged[inst.symbol],
+              ...parsed,
+            };
+          }
         }
       }
-    }
-    if (parsedResp.tencentText) {
-      for (const line of parsedResp.tencentText.split(';')) {
-        const match = line.match(/v_(?:r_)?([a-zA-Z0-9_]+)="([^"]+)"/);
-        if (!match) continue;
-        const rawCode = match[1];
-        const inst = instruments.find(
-          (i) =>
-            i.tencentFallbackCode === rawCode ||
-            i.tencentFallbackCode === `r_${rawCode}` ||
-            i.sinaCode === rawCode
-        );
-        if (!inst) continue;
-        const existing = merged[inst.symbol];
-        if (existing && existing.fetchedAtMs === nowMs && existing.price > 0) continue;
-        const parsed = parseTencentQuotePayload(match[2], inst, updatedAt, nowMs);
-        if (parsed && parsed.price > 0) {
-          merged[inst.symbol] = {
-            ...merged[inst.symbol],
-            ...parsed,
-          };
+      if (parsedResp.tencentText) {
+        for (const line of parsedResp.tencentText.split(';')) {
+          const match = line.match(/v_(?:r_)?([a-zA-Z0-9_]+)="([^"]+)"/);
+          if (!match) continue;
+          const rawCode = match[1];
+          const inst = instruments.find(
+            (i) =>
+              i.tencentFallbackCode === rawCode ||
+              i.tencentFallbackCode === `r_${rawCode}` ||
+              i.sinaCode === rawCode
+          );
+          if (!inst) continue;
+          const existing = merged[inst.symbol];
+          if (existing && existing.fetchedAtMs === nowMs && existing.price > 0) continue;
+          const parsed = parseTencentQuotePayload(match[2], inst, updatedAt, nowMs);
+          if (parsed && parsed.price > 0) {
+            tencentSucceededCount += 1;
+            merged[inst.symbol] = {
+              ...merged[inst.symbol],
+              ...parsed,
+            };
+          }
         }
       }
+      if (sinaSucceededCount > 0 || tencentSucceededCount > 0) {
+        proxyHandled = true;
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') throw err;
     }
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') throw err;
   }
 
   // Fallback direct browser fetch if /api/energy/live is unavailable

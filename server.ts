@@ -2,6 +2,12 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  scrapeAllOpinionsConcurrent,
+  fetchOpinionDetailNative,
+} from './src/services/opinions/scraper';
+import { isAllowlistedOpinionUrl } from './src/services/opinions/http';
+import type { OpinionArticle, OpinionSourceId } from './src/services/opinions/types';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -800,7 +806,155 @@ async function startServer() {
   app.use(express.json({ limit: '256kb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, timestampUtc: Date.now() });
+    const now = Date.now();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      timestampUtc: now,
+      utcMs: now,
+      utcIso: new Date(now).toISOString(),
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Strictly Allowlisted Server-Side Opinions Scraping & Detail Denoising
+  // -------------------------------------------------------------------------
+  const ALLOWED_OPINION_SOURCES = new Set<OpinionSourceId>([
+    'qiushi',
+    'zjxc',
+    'liaowang',
+    'yicai',
+    'lifeweek',
+    'zaobao',
+  ]);
+  let cachedOpinionsLive: {
+    ts: number;
+    data: {
+      ok: boolean;
+      articles: OpinionArticle[];
+      channelStatuses: unknown[];
+      fetchedAt: number;
+    };
+  } | null = null;
+  const OPINIONS_LIVE_CACHE_TTL_MS = 10 * 60 * 1000;
+  const cachedOpinionDetailMap = new Map<
+    string,
+    { ts: number; detail: Awaited<ReturnType<typeof fetchOpinionDetailNative>> }
+  >();
+  const OPINION_DETAIL_CACHE_TTL_MS = 30 * 60 * 1000;
+
+  app.get('/api/opinions/live', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const force = req.query.force === '1';
+    const page = Math.max(1, Math.min(10, Number(req.query.page) || 1));
+    const zjxcPage = Math.max(2, Math.min(30, Number(req.query.zjxcPage) || 2));
+    const yicaiPage = Math.max(2, Math.min(15, Number(req.query.yicaiPage) || 2));
+
+    if (
+      !force &&
+      page === 1 &&
+      cachedOpinionsLive &&
+      Date.now() - cachedOpinionsLive.ts < OPINIONS_LIVE_CACHE_TTL_MS
+    ) {
+      res.json(cachedOpinionsLive.data);
+      return;
+    }
+
+    try {
+      const scraped = await scrapeAllOpinionsConcurrent({
+        page,
+        zjxcPage,
+        yicaiPage,
+        includeCloudOutlets: true,
+        timestamp: Date.now(),
+      });
+
+      const merged = [...scraped.articles];
+      try {
+        const snapshotPath = path.resolve(__dirname, 'public', 'data', 'opinions.json');
+        if (fs.existsSync(snapshotPath)) {
+          const raw = fs.readFileSync(snapshotPath, 'utf-8');
+          const snap = JSON.parse(raw) as { articles?: OpinionArticle[] };
+          if (Array.isArray(snap?.articles)) {
+            const seenUrls = new Set(merged.map((a) => (a.sourceUrl || '').replace(/\/+$/, '').toLowerCase()));
+            for (const item of snap.articles) {
+              const key = (item.sourceUrl || '').replace(/\/+$/, '').toLowerCase();
+              if (key && !seenUrls.has(key)) {
+                seenUrls.add(key);
+                merged.push(item);
+              }
+            }
+          }
+        }
+      } catch {}
+
+      const payload = {
+        ok: merged.length > 0,
+        articles: merged,
+        channelStatuses: scraped.channelStatuses,
+        fetchedAt: Date.now(),
+      };
+      if (payload.ok && page === 1) {
+        cachedOpinionsLive = { ts: Date.now(), data: payload };
+      }
+      res.json(payload);
+    } catch {
+      if (cachedOpinionsLive) {
+        res.json(cachedOpinionsLive.data);
+        return;
+      }
+      res.status(502).json({ ok: false, articles: [], channelStatuses: [], fetchedAt: Date.now() });
+    }
+  });
+
+  app.get('/api/opinions/detail', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    const rawSourceId = typeof req.query.sourceId === 'string' ? req.query.sourceId.trim() : '';
+
+    if (
+      !ALLOWED_OPINION_SOURCES.has(rawSourceId as OpinionSourceId) ||
+      !isAllowlistedOpinionUrl(rawUrl, rawSourceId)
+    ) {
+      res.status(400).json({ ok: false, error: 'Invalid or non-allowlisted opinion URL' });
+      return;
+    }
+
+    const cacheKey = `${rawSourceId}:${rawUrl}`;
+    const hit = cachedOpinionDetailMap.get(cacheKey);
+    if (hit && Date.now() - hit.ts < OPINION_DETAIL_CACHE_TTL_MS && hit.detail) {
+      res.json({ ok: true, detail: hit.detail });
+      return;
+    }
+
+    try {
+      const stubArticle: OpinionArticle = {
+        id: cacheKey,
+        sourceId: rawSourceId as OpinionSourceId,
+        sourceName: rawSourceId,
+        title: typeof req.query.title === 'string' ? req.query.title.slice(0, 140) : '',
+        summary: '',
+        paragraphs: [],
+        publishedAt: '',
+        sourceUrl: rawUrl,
+        fetchedAt: Date.now(),
+      };
+      const detail = await fetchOpinionDetailNative(stubArticle, {
+        allowDirectCloudOutlets: true,
+      });
+      if (!detail || !Array.isArray(detail.paragraphs) || detail.paragraphs.length < 1) {
+        res.json({ ok: false, detail: null });
+        return;
+      }
+      if (cachedOpinionDetailMap.size >= 120) {
+        const oldestKey = cachedOpinionDetailMap.keys().next().value;
+        if (oldestKey) cachedOpinionDetailMap.delete(oldestKey);
+      }
+      cachedOpinionDetailMap.set(cacheKey, { ts: Date.now(), detail });
+      res.json({ ok: true, detail });
+    } catch {
+      res.status(502).json({ ok: false, detail: null });
+    }
   });
 
   app.get('/api/macro/tri-source', async (req, res) => {
@@ -1676,6 +1830,50 @@ async function startServer() {
     }
   });
 
+  app.get('/api/polymarket/prices-history', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const market = typeof req.query.market === 'string' ? req.query.market.trim() : '';
+    const intervalRaw = typeof req.query.interval === 'string' ? req.query.interval.trim() : '1d';
+    const allowedIntervals = new Set(['1d', '1w', '1m', 'max']);
+    const interval = allowedIntervals.has(intervalRaw) ? intervalRaw : '1d';
+    const fidelityNum = Number(req.query.fidelity);
+    const fidelity =
+      Number.isFinite(fidelityNum) && fidelityNum >= 1 && fidelityNum <= 1440
+        ? Math.round(fidelityNum)
+        : interval === '1d'
+        ? 60
+        : interval === '1w'
+        ? 360
+        : 720;
+
+    if (!market || !/^[A-Za-z0-9_-]{4,128}$/.test(market)) {
+      res.status(400).json({ ok: false, error: 'Invalid market token id' });
+      return;
+    }
+
+    try {
+      const target = new URL('https://clob.polymarket.com/prices-history');
+      target.searchParams.set('market', market);
+      target.searchParams.set('interval', interval);
+      target.searchParams.set('fidelity', String(fidelity));
+      const upstream = await fetch(target.toString(), {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; MacroPulseBot/1.0)',
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(3500),
+      });
+      if (!upstream.ok) {
+        res.status(502).json({ ok: false, error: `Prices history HTTP ${upstream.status}` });
+        return;
+      }
+      const json = (await upstream.json()) as unknown;
+      res.json(json);
+    } catch {
+      res.status(502).json({ ok: false, error: 'Prices history proxy unavailable' });
+    }
+  });
+
   app.post('/api/polymarket/translate', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const rawText = typeof req.body?.text === 'string' ? req.body.text : '';
@@ -1727,36 +1925,43 @@ async function startServer() {
   // -------------------------------------------------------------------------
   let cachedFxDeskPayload: {
     ts: number;
+    hasBilateral: boolean;
     data: {
       sinaText: string;
       cfetsJson: unknown;
       bocHtml: string;
       erApiJson: unknown;
+      yahooUsdcnh?: number | null;
+      yahooUsdcny?: number | null;
       fetchedAt: number;
     };
   } | null = null;
   const FX_DESK_CACHE_TTL_MS = 25 * 1000;
+  const FX_DESK_DEGRADED_TTL_MS = 4 * 1000;
 
   app.get('/api/forex/desk-snapshot', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const force = req.query.force === '1';
-    if (!force && cachedFxDeskPayload && Date.now() - cachedFxDeskPayload.ts < FX_DESK_CACHE_TTL_MS) {
-      res.json(cachedFxDeskPayload.data);
-      return;
+    if (cachedFxDeskPayload && !force) {
+      const ttl = cachedFxDeskPayload.hasBilateral ? FX_DESK_CACHE_TTL_MS : FX_DESK_DEGRADED_TTL_MS;
+      if (Date.now() - cachedFxDeskPayload.ts < ttl) {
+        res.json(cachedFxDeskPayload.data);
+        return;
+      }
     }
 
-    const fetchSinaFx = async (): Promise<string> => {
+    const fxList =
+      'fx_susdcnh,fx_susdcny,fx_seurcny,fx_sgbpcny,fx_sjpycny,fx_shkdcny,fx_saudcny,fx_scadcny,fx_schfcny,fx_ssgdcny';
+    const fetchSinaFxOnce = async (url: string): Promise<string> => {
       try {
-        const resp = await fetch(
-          'https://hq.sinajs.cn/list=fx_susdcnh,fx_susdcny,fx_seurcny,fx_sgbpcny,fx_sjpycny,fx_shkdcny,fx_saudcny,fx_scadcny,fx_schfcny,fx_ssgdcny',
-          {
-            headers: {
-              Referer: 'https://finance.sina.com.cn',
-              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-            },
-            signal: AbortSignal.timeout(5500),
-          }
-        );
+        const resp = await fetch(url, {
+          headers: {
+            Referer: 'https://finance.sina.com.cn',
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+            Accept: '*/*',
+          },
+          signal: AbortSignal.timeout(5200),
+        });
         if (!resp.ok) return '';
         const buf = await resp.arrayBuffer();
         return new TextDecoder('gb18030', { fatal: false }).decode(buf);
@@ -1765,23 +1970,85 @@ async function startServer() {
       }
     };
 
-    const [sinaText, cfetsRes, bocRes, erApiRes] = await Promise.all([
+    const fetchSinaFx = async (): Promise<string> => {
+      const first = await fetchSinaFxOnce(`https://hq.sinajs.cn/list=${fxList}`);
+      if (first.includes('fx_susdcnh=') && first.includes('fx_susdcny=')) {
+        return first;
+      }
+      const second = await fetchSinaFxOnce(`https://hq.sinajs.cn/rn=${Date.now()}/list=${fxList}`);
+      return second.length >= first.length ? second : first;
+    };
+
+    const fetchYahooSpot = async (symbol: 'CNH=X' | 'CNY=X'): Promise<number | null> => {
+      try {
+        const resp = await fetch(
+          `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=5m&range=1d`,
+          {
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+              Accept: 'application/json',
+            },
+            signal: AbortSignal.timeout(4000),
+          }
+        );
+        if (!resp.ok) return null;
+        const json = (await resp.json()) as {
+          chart?: { result?: Array<{ meta?: { regularMarketPrice?: unknown } }> };
+        };
+        const raw = Number(json?.chart?.result?.[0]?.meta?.regularMarketPrice);
+        return Number.isFinite(raw) && raw > 4 && raw < 12 ? raw : null;
+      } catch {
+        return null;
+      }
+    };
+
+    const [sinaTextInitial, cfetsRes, bocRes, erApiRes] = await Promise.all([
       fetchSinaFx(),
       fetchJsonSafe('https://www.chinamoney.com.cn/ags/ms/cm-u-bk-ccpr/CcprHisNew', 5500),
       fetchTextBufferAware('https://www.boc.cn/sourcedb/whpj/', 6000),
       fetchJsonSafe('https://open.er-api.com/v6/latest/CNY', 5500),
     ]);
 
+    let sinaText = sinaTextInitial;
+    let yahooUsdcnh: number | null = null;
+    let yahooUsdcny: number | null = null;
+
+    const hasUsdcnhInSina = /hq_str_fx_susdcnh\s*=\s*"[^"]*\d/i.test(sinaText);
+    const hasUsdcnyInSina = /hq_str_fx_susdcny\s*=\s*"[^"]*\d/i.test(sinaText);
+
+    if (!hasUsdcnhInSina || !hasUsdcnyInSina) {
+      const [yCnh, yCny] = await Promise.all([
+        !hasUsdcnhInSina ? fetchYahooSpot('CNH=X') : Promise.resolve(null),
+        !hasUsdcnyInSina ? fetchYahooSpot('CNY=X') : Promise.resolve(null),
+      ]);
+      yahooUsdcnh = yCnh;
+      yahooUsdcny = yCny;
+      const d = new Date().toISOString().slice(0, 10);
+      const t = new Date().toISOString().slice(11, 19);
+      if (!hasUsdcnhInSina && yahooUsdcnh !== null) {
+        sinaText += `\nvar hq_str_fx_susdcnh="${t},${yahooUsdcnh.toFixed(4)},${yahooUsdcnh.toFixed(4)},${yahooUsdcnh.toFixed(4)},0,0,0,0,${yahooUsdcnh.toFixed(4)},USD/CNH,0,0,0,0,0,0,0,${d}";`;
+      }
+      if (!hasUsdcnyInSina && yahooUsdcny !== null) {
+        sinaText += `\nvar hq_str_fx_susdcny="${t},${yahooUsdcny.toFixed(4)},${yahooUsdcny.toFixed(4)},${yahooUsdcny.toFixed(4)},0,0,0,0,${yahooUsdcny.toFixed(4)},USD/CNY,0,0,0,0,0,0,0,${d}";`;
+      }
+    }
+
+    const hasBilateral =
+      /hq_str_fx_susdcnh\s*=\s*"[^"]*\d/i.test(sinaText) &&
+      /hq_str_fx_susdcny\s*=\s*"[^"]*\d/i.test(sinaText);
+
     const payload = {
       sinaText,
       cfetsJson: cfetsRes.ok ? cfetsRes.data : null,
       bocHtml: bocRes.ok ? bocRes.text : '',
       erApiJson: erApiRes.ok ? erApiRes.data : null,
+      yahooUsdcnh,
+      yahooUsdcny,
       fetchedAt: Date.now(),
     };
 
     if (sinaText || cfetsRes.ok || bocRes.ok || erApiRes.ok) {
-      cachedFxDeskPayload = { ts: Date.now(), data: payload };
+      cachedFxDeskPayload = { ts: Date.now(), hasBilateral, data: payload };
     }
     res.json(payload);
   });
@@ -1953,57 +2220,84 @@ async function startServer() {
   // -------------------------------------------------------------------------
   // Strictly Allowlisted 12306 & Civil Aviation Web Preview Proxy Routes
   // -------------------------------------------------------------------------
+  let cached12306Init: { ts: number; queryPath: string; cookieHeader: string } | null = null;
+  const cached12306Routes = new Map<string, { ts: number; data: unknown }>();
+  const TRAVEL_12306_INIT_TTL_MS = 2 * 60 * 1000;
+  const TRAVEL_12306_ROUTE_TTL_MS = 30 * 1000;
+
   app.get('/api/travel/12306', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const fromCode = typeof req.query.from === 'string' ? req.query.from.trim().toUpperCase() : '';
     const toCode = typeof req.query.to === 'string' ? req.query.to.trim().toUpperCase() : '';
     const travelDate = typeof req.query.date === 'string' ? req.query.date.trim() : '';
+    const force = req.query.force === '1';
 
     if (!/^[A-Z]{3}$/.test(fromCode) || !/^[A-Z]{3}$/.test(toCode) || !/^\d{4}-\d{2}-\d{2}$/.test(travelDate)) {
       res.status(400).json({ ok: false, error: 'Invalid station code or date format' });
       return;
     }
 
+    const routeKey = `${fromCode}:${toCode}:${travelDate}`;
+    const routeHit = cached12306Routes.get(routeKey);
+    if (!force && routeHit && Date.now() - routeHit.ts < TRAVEL_12306_ROUTE_TTL_MS) {
+      res.json({ ok: true, data: routeHit.data });
+      return;
+    }
+
     const ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
-    let queryPath = 'leftTicket/queryZ';
+    let queryPath = 'leftTicket/queryG';
     let cookieHeader = '';
 
-    try {
-      const initRes = await fetch('https://kyfw.12306.cn/otn/leftTicket/init?linktypeid=dc', {
-        headers: {
-          'User-Agent': ua,
-          Referer: 'https://kyfw.12306.cn/otn/index/index.html',
-          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        },
-        signal: AbortSignal.timeout(4000),
-      });
-      if (initRes.ok) {
-        const html = await initRes.text();
-        const m = html.match(/var\s+CLeftTicketUrl\s*=\s*'([^']+)'/);
-        if (m && /^leftTicket\/query[A-Z]?$/i.test(m[1])) {
-          queryPath = m[1];
+    if (
+      !force &&
+      cached12306Init &&
+      Date.now() - cached12306Init.ts < TRAVEL_12306_INIT_TTL_MS &&
+      cached12306Init.cookieHeader
+    ) {
+      queryPath = cached12306Init.queryPath;
+      cookieHeader = cached12306Init.cookieHeader;
+    } else {
+      try {
+        const initRes = await fetch('https://kyfw.12306.cn/otn/leftTicket/init?linktypeid=dc', {
+          headers: {
+            'User-Agent': ua,
+            Referer: 'https://kyfw.12306.cn/otn/index/index.html',
+            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'zh-CN,zh;q=0.9',
+          },
+          signal: AbortSignal.timeout(4500),
+        });
+        if (initRes.ok) {
+          const html = await initRes.text();
+          const m = html.match(/var\s+CLeftTicketUrl\s*=\s*'([^']+)'/);
+          if (m && /^leftTicket\/query[A-Z]?$/i.test(m[1])) {
+            queryPath = m[1];
+          }
         }
-      }
-      const getSetCookie = (initRes.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie;
-      const cookieArr = typeof getSetCookie === 'function' ? getSetCookie.call(initRes.headers) : [];
-      if (Array.isArray(cookieArr) && cookieArr.length > 0) {
-        cookieHeader = cookieArr.map((c) => c.split(';')[0].trim()).filter(Boolean).join('; ');
-      } else {
-        const rawCookie = initRes.headers.get('set-cookie');
-        if (rawCookie) {
-          cookieHeader = rawCookie
-            .split(/,(?=\s*[^;=]+=)/)
-            .map((seg) => seg.split(';')[0].trim())
-            .filter(Boolean)
-            .join('; ');
+        const getSetCookie = (initRes.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie;
+        const cookieArr = typeof getSetCookie === 'function' ? getSetCookie.call(initRes.headers) : [];
+        if (Array.isArray(cookieArr) && cookieArr.length > 0) {
+          cookieHeader = cookieArr.map((c) => c.split(';')[0].trim()).filter(Boolean).join('; ');
+        } else {
+          const rawCookie = initRes.headers.get('set-cookie');
+          if (rawCookie) {
+            cookieHeader = rawCookie
+              .split(/,(?=\s*[^;=]+=)/)
+              .map((seg) => seg.split(';')[0].trim())
+              .filter(Boolean)
+              .join('; ');
+          }
         }
+        if (cookieHeader || queryPath) {
+          cached12306Init = { ts: Date.now(), queryPath, cookieHeader };
+        }
+      } catch {
+        // Proceed with fallback query paths
       }
-    } catch {
-      // Proceed with fallback query paths
     }
 
     const candidatePaths = Array.from(
-      new Set([queryPath, 'leftTicket/queryZ', 'leftTicket/queryA', 'leftTicket/query'])
+      new Set([queryPath, 'leftTicket/queryG', 'leftTicket/queryZ', 'leftTicket/queryA', 'leftTicket/query'])
     );
 
     for (const candidate of candidatePaths) {
@@ -2019,13 +2313,14 @@ async function startServer() {
           'User-Agent': ua,
           Referer: 'https://kyfw.12306.cn/otn/leftTicket/init',
           'X-Requested-With': 'XMLHttpRequest',
+          'Accept-Language': 'zh-CN,zh;q=0.9',
           Accept: 'application/json, text/javascript, */*; q=0.01',
         };
         if (cookieHeader) headers.Cookie = cookieHeader;
 
         const qRes = await fetch(`https://kyfw.12306.cn/otn/${candidate}?${qs.toString()}`, {
           headers,
-          signal: AbortSignal.timeout(4200),
+          signal: AbortSignal.timeout(4800),
         });
         if (!qRes.ok) continue;
         const json = (await qRes.json()) as {
@@ -2033,6 +2328,11 @@ async function startServer() {
           data?: { result?: unknown[]; map?: Record<string, string> };
         };
         if (json?.status && Array.isArray(json.data?.result) && json.data.result.length > 0) {
+          if (cached12306Routes.size >= 40) {
+            const oldestKey = cached12306Routes.keys().next().value;
+            if (oldestKey) cached12306Routes.delete(oldestKey);
+          }
+          cached12306Routes.set(routeKey, { ts: Date.now(), data: json.data });
           res.json({ ok: true, data: json.data });
           return;
         }
@@ -2041,6 +2341,10 @@ async function startServer() {
       }
     }
 
+    if (routeHit) {
+      res.json({ ok: true, data: routeHit.data });
+      return;
+    }
     res.json({ ok: false, data: null, error: '12306 upstream unavailable' });
   });
 
