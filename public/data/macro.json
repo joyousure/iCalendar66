@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "syncedAt": 1797298437607,
+  "syncedAt": 1797321189020,
   "sourcesUsed": [
     "Federal Reserve",
     "CNBC Economy",
@@ -30,6 +30,11 @@
     },
     {
       "media": "CNBC Economy",
+      "title": "China&apos;s economy shows continued weakness in November as key economic indicators disappoint",
+      "pubDate": "2026-12-15"
+    },
+    {
+      "media": "CNBC Economy",
       "title": "India’s retail inflation jumps to 6.17% in November, undershooting forecasts",
       "pubDate": "2026-12-14"
     },
@@ -44,29 +49,24 @@
       "pubDate": "2026-12-14"
     },
     {
-      "media": "CNBC Economy",
-      "title": "Government stock-trading ban tops voters’ priorities as corruption concerns grip U.S.: CNBC survey",
-      "pubDate": "2026-12-11"
-    },
-    {
       "media": "Google Business",
-      "title": "Billionaire Warren Buffett leaves money for his family and all the longtime employees at his HQ - AP News",
+      "title": "Warren Buffett Didn’t Forget Employees, Journalists and a Bridge Partner in His Will - The New York Times",
       "pubDate": "2026-12-15"
     },
     {
       "media": "Google Business",
-      "title": "Asian Tech Stocks May Get Support From Oracle Beat: Markets Wrap - Bloomberg",
+      "title": "ORCL Pares Some After-Hours Gains On Heavy Capex, Rising Debt: CFO Warns Margins Will Face Near-Term Pressure Despite Strong Demand - Yahoo Finance",
+      "pubDate": "2026-12-15"
+    },
+    {
+      "media": "Google Business",
+      "title": "Connecticut shuts down unemployment system after suspicious activity; some claimant data may be exposed - WFSB",
       "pubDate": "2026-12-14"
     },
     {
       "media": "Google Business",
-      "title": "Trump Media shareholders approve merger with cash-strapped nuclear fusion company - CNBC",
-      "pubDate": "2026-12-14"
-    },
-    {
-      "media": "Google Business",
-      "title": "Social Security cuts off state computer connections. Could your benefits be affected? - Cleveland.com",
-      "pubDate": "2026-12-14"
+      "title": "Cyberattack leaves shelves empty and halts online shopping at Australia's Woolworths grocery stores - AP News",
+      "pubDate": "2026-12-15"
     }
   ]
 }
