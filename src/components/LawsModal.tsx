@@ -19,7 +19,7 @@ import {
   PanelLeftOpen,
   ArrowUp,
 } from 'lucide-react';
-import { CircleBackButton, CircleCloseButton } from './IosNavChrome';
+import { CircleCloseButton } from './IosNavChrome';
 import { AppSettings } from '../types/calendar';
 import { isRtlLanguage } from '../utils/i18n';
 import { getLawsI18n } from '../utils/fabModalI18n';
@@ -372,7 +372,13 @@ export const LawsModal: React.FC<LawsModalProps> = ({
     }
   }, [fullTextCache]);
 
-  // Register inner detail layer so system Back returns from statute/case view to the list
+  // Register inner detail & drawer layers so system Back steps back cleanly
+  useSystemBackLayer(
+    isOpen && !(selectedLaw || selectedCase) && showVaultDrawer,
+    () => setShowVaultDrawer(false),
+    BACK_PRIORITY.MODAL + 5,
+    'laws-vault-drawer'
+  );
   useSystemBackLayer(
     isOpen && Boolean(selectedLaw || selectedCase),
     () => {
@@ -845,67 +851,59 @@ export const LawsModal: React.FC<LawsModalProps> = ({
           : 'w-full sm:max-w-5xl lg:max-w-6xl h-[calc(100dvh-1rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] max-h-[calc(100dvh-1rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] sm:h-[90vh] sm:max-h-[calc(100dvh-2rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] flex flex-col bg-[#F2F2F7] dark:bg-black text-neutral-900 dark:text-neutral-100 rounded-t-3xl sm:rounded-2xl border border-black/[0.08] dark:border-white/[0.08] shadow-2xl overflow-hidden animate-modal-sheet'
       }
     >
-        {/* 1. Liquid Glass Top Header */}
+        {/* 1. Unified Liquid Glass Top Header (Directory Mode) */}
+        {!isDetailView && (
         <header
-          className={`shrink-0 px-4 sm:px-6 pb-3 bg-white/80 dark:bg-[#1C1C1E]/85 backdrop-blur-2xl backdrop-saturate-180 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-3 ${
-            embedded ? 'pt-[max(0.75rem,var(--safe-top,env(safe-area-inset-top)))]' : 'pt-3'
+          className={`shrink-0 min-h-[44px] px-3 sm:px-5 pb-2 bg-white/80 dark:bg-[#1C1C1E]/85 backdrop-blur-2xl backdrop-saturate-180 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-2 ${
+            embedded
+              ? 'pt-[max(0.5rem,var(--safe-top,env(safe-area-inset-top)))] sm:pt-3 [@media(max-height:580px)]:pt-[max(0.35rem,var(--safe-top,env(safe-area-inset-top)))]'
+              : 'pt-3'
           }`}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
-            {embedded && (
-              <CircleBackButton
-                onClick={onClose}
-                ariaLabel={ui.close}
-              />
-            )}
-            <div className="flex items-baseline gap-3 min-w-0">
-              <h2 className="text-base sm:text-lg font-serif font-bold tracking-tight text-neutral-950 dark:text-neutral-50 flex items-center gap-2 min-w-0 truncate">
-                <Scale className="w-4 h-4 text-[var(--ios-accent)] shrink-0 stroke-[1.75]" />
-                <span className="truncate">{ui.title}</span>
-              </h2>
-              <span className="hidden md:inline text-xs text-neutral-500 dark:text-neutral-400 tabular-nums shrink-0">
-                {allLawDocuments.length} {isZh ? '部法规' : 'statutes'} · {allJudicialCases.length}{' '}
-                {isZh ? '宗判例' : 'cases'}
-              </span>
-            </div>
+          <div className="flex items-baseline gap-2.5 min-w-0">
+            <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-neutral-950 dark:text-neutral-50 flex items-center gap-2 min-w-0 truncate">
+              <Scale className="w-4 h-4 text-[var(--ios-accent)] shrink-0 stroke-[1.75]" />
+              <span className="truncate">{ui.title}</span>
+            </h2>
+            <span className="hidden md:inline text-xs text-neutral-500 dark:text-neutral-400 tabular-nums shrink-0">
+              {allLawDocuments.length} {isZh ? '部法规' : 'statutes'} · {allJudicialCases.length}{' '}
+              {isZh ? '宗判例' : 'cases'}
+            </span>
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {!isDetailView && (
-              <button
-                type="button"
-                onClick={() => setShowVaultDrawer((v) => !v)}
-                aria-label={isZh ? '离线法库存储' : 'Offline Statute Vault'}
-                title={
-                  isZh
-                    ? `IndexedDB 离线法库 (${cachedFullTextCount}/${allLawDocuments.length})`
-                    : `Offline Vault (${cachedFullTextCount}/${allLawDocuments.length})`
-                }
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full transition-colors cursor-pointer tabular-nums whitespace-nowrap ${
-                  showVaultDrawer || isBatchHarvesting
-                    ? 'bg-[var(--ios-accent)] text-white shadow-[0_2px_8px_var(--ios-accent-ring)]'
-                    : 'bg-black/[0.05] dark:bg-white/[0.08] text-neutral-800 dark:text-neutral-100 hover:bg-black/[0.09] dark:hover:bg-white/[0.12]'
-                }`}
-              >
-                <Database
-                  className={`w-3.5 h-3.5 shrink-0 stroke-[1.75] ${isBatchHarvesting ? 'animate-pulse' : ''}`}
-                />
-                <span className="hidden sm:inline">{isZh ? '离线法库' : 'Vault'}</span>
-                <span className="text-[11px] opacity-80">
-                  {cachedFullTextCount}/{allLawDocuments.length}
-                </span>
-              </button>
-            )}
-
-            {!embedded && (
-              <CircleCloseButton
-                dataBack={!isDetailView}
-                onClick={onClose}
-                ariaLabel={ui.close}
+            <button
+              type="button"
+              onClick={() => setShowVaultDrawer((v) => !v)}
+              aria-label={isZh ? '离线法库存储' : 'Offline Statute Vault'}
+              title={
+                isZh
+                  ? `IndexedDB 离线法库 (${cachedFullTextCount}/${allLawDocuments.length})`
+                  : `Offline Vault (${cachedFullTextCount}/${allLawDocuments.length})`
+              }
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-full transition-colors cursor-pointer tabular-nums whitespace-nowrap ${
+                showVaultDrawer || isBatchHarvesting
+                  ? 'bg-[var(--ios-accent)] text-white shadow-[0_2px_8px_var(--ios-accent-ring)]'
+                  : 'bg-black/[0.05] dark:bg-white/[0.08] text-neutral-800 dark:text-neutral-100 hover:bg-black/[0.09] dark:hover:bg-white/[0.12]'
+              }`}
+            >
+              <Database
+                className={`w-3.5 h-3.5 shrink-0 stroke-[1.75] ${isBatchHarvesting ? 'animate-pulse' : ''}`}
               />
-            )}
+              <span className="hidden sm:inline">{isZh ? '离线法库' : 'Vault'}</span>
+              <span className="text-[11px] opacity-80">
+                {cachedFullTextCount}/{allLawDocuments.length}
+              </span>
+            </button>
+
+            <CircleCloseButton
+              dataBack={!isDetailView && !showVaultDrawer}
+              onClick={onClose}
+              ariaLabel="关闭"
+            />
           </div>
         </header>
+        )}
 
         {/* Expandable IndexedDB Offline Vault & LawRefBook Sync Drawer */}
         {!isDetailView && (showVaultDrawer || isBatchHarvesting || Boolean(harvestBanner)) && (
@@ -1091,20 +1089,15 @@ export const LawsModal: React.FC<LawsModalProps> = ({
         {selectedLaw ? (
           /* STATUTE DETAIL VIEW — 2-Pane Split on Desktop, Focused Canvas on Mobile */
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative">
-            {/* Sticky Compact Statute Action Bar */}
-            <div className="shrink-0 px-3 sm:px-6 py-2 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-2 bg-white/80 dark:bg-[#1C1C1E]/85 backdrop-blur-2xl backdrop-saturate-180">
+            {/* Unified Sticky Statute Top Bar */}
+            <div
+              className={`shrink-0 min-h-[44px] px-3 sm:px-5 pb-2 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-2 bg-white/80 dark:bg-[#1C1C1E]/85 backdrop-blur-2xl backdrop-saturate-180 ${
+                embedded
+                  ? 'pt-[max(0.5rem,var(--safe-top,env(safe-area-inset-top)))] sm:pt-3 [@media(max-height:580px)]:pt-[max(0.35rem,var(--safe-top,env(safe-area-inset-top)))]'
+                  : 'pt-3'
+              }`}
+            >
               <div className="flex items-center gap-2 min-w-0">
-                <CircleBackButton
-                  dataBack={Boolean(selectedLaw)}
-                  onClick={() => {
-                    setSelectedLaw(null);
-                    setShowFullMarkdown(false);
-                    setFullLoadNotice(null);
-                    setFocusedArticleId(null);
-                  }}
-                  ariaLabel={ui.backToList}
-                />
-
                 <button
                   type="button"
                   onClick={() => setIsChapterRailOpen((v) => !v)}
@@ -1119,12 +1112,12 @@ export const LawsModal: React.FC<LawsModalProps> = ({
                   <span>{isZh ? (isChapterRailOpen ? '收起目录' : '展开目录') : 'Outline'}</span>
                 </button>
 
-                <span className="hidden sm:inline text-xs font-serif font-semibold text-neutral-700 dark:text-neutral-300 truncate">
+                <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-neutral-950 dark:text-neutral-50 truncate">
                   《{selectedLaw.shortTitle}》
-                </span>
+                </h2>
               </div>
 
-              <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+              <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={cycleFontScale}
@@ -1194,6 +1187,17 @@ export const LawsModal: React.FC<LawsModalProps> = ({
                       : ui.loadFullLawRefBtn}
                   </span>
                 </button>
+
+                <CircleCloseButton
+                  dataBack={Boolean(selectedLaw)}
+                  onClick={() => {
+                    setSelectedLaw(null);
+                    setShowFullMarkdown(false);
+                    setFullLoadNotice(null);
+                    setFocusedArticleId(null);
+                  }}
+                  ariaLabel="关闭"
+                />
               </div>
             </div>
 
@@ -1553,14 +1557,21 @@ export const LawsModal: React.FC<LawsModalProps> = ({
         ) : selectedCase ? (
           /* JUDICIAL CASE DETAIL VIEW — Archival Legal Dossier */
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative">
-            <div className="shrink-0 px-3 sm:px-6 py-2 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-2 bg-white/80 dark:bg-[#1C1C1E]/85 backdrop-blur-2xl backdrop-saturate-180">
-              <CircleBackButton
-                dataBack={Boolean(selectedCase)}
-                onClick={() => setSelectedCase(null)}
-                ariaLabel={ui.backToList}
-              />
+            <div
+              className={`shrink-0 min-h-[44px] px-3 sm:px-5 pb-2 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-2 bg-white/80 dark:bg-[#1C1C1E]/85 backdrop-blur-2xl backdrop-saturate-180 ${
+                embedded
+                  ? 'pt-[max(0.5rem,var(--safe-top,env(safe-area-inset-top)))] sm:pt-3 [@media(max-height:580px)]:pt-[max(0.35rem,var(--safe-top,env(safe-area-inset-top)))]'
+                  : 'pt-3'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Scale className="w-4 h-4 text-[var(--ios-accent)] shrink-0 stroke-[1.75]" />
+                <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-neutral-950 dark:text-neutral-50 truncate">
+                  {selectedCase.title}
+                </h2>
+              </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={cycleFontScale}
@@ -1604,6 +1615,11 @@ export const LawsModal: React.FC<LawsModalProps> = ({
                     {isCaseSaved(selectedCase.id) ? ui.bookmarkRemove : ui.bookmarkAdd}
                   </span>
                 </button>
+                <CircleCloseButton
+                  dataBack={Boolean(selectedCase)}
+                  onClick={() => setSelectedCase(null)}
+                  ariaLabel="关闭"
+                />
               </div>
             </div>
 

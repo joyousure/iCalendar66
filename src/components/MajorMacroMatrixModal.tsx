@@ -330,12 +330,12 @@ export const MajorMacroMatrixModal: React.FC<MajorMacroMatrixModalProps> = ({
       aria-label={titleText}
       className={
         embedded
-          ? 'econ-modal-cq flex-1 h-full w-full min-h-0 flex flex-col overflow-hidden [@media(max-height:600px)]:overflow-y-auto [@media(max-height:600px)]:pb-20 gap-1.5 sm:gap-2'
-          : 'econ-modal-cq my-auto w-full max-w-6xl 2xl:max-w-7xl max-h-[calc(100dvh-2.4rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] sm:max-h-[min(860px,calc(100dvh-3.2rem-env(safe-area-inset-top)-env(safe-area-inset-bottom)))] [@media(max-height:600px)]:max-h-[calc(100dvh-1.3rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] flex flex-col overflow-hidden [@media(max-height:600px)]:overflow-y-auto [@media(max-height:600px)]:pb-8 rounded-2xl bg-[#F2F2F7]/95 dark:bg-[#1C1C1E]/95 [.amoled-mode_&]:bg-black backdrop-blur-2xl backdrop-saturate-180 border border-black/[0.06] dark:border-white/[0.08] shadow-2xl p-2.5 sm:p-3.5 lg:p-4 [@media(max-height:600px)]:p-2.5 gap-1.5 sm:gap-2 animate-modal-sheet'
+          ? 'econ-modal-cq flex-1 h-full w-full min-h-0 flex flex-col overflow-hidden gap-1 sm:gap-1.5 [@media(max-height:600px)]:gap-1 pb-[env(safe-area-inset-bottom)]'
+          : 'econ-modal-cq my-auto w-full max-w-6xl 2xl:max-w-7xl h-[calc(100dvh-2rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] sm:h-[min(860px,calc(100dvh-3rem-env(safe-area-inset-top)-env(safe-area-inset-bottom)))] [@media(max-height:600px)]:h-[calc(100dvh-1.2rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] flex flex-col overflow-hidden rounded-2xl bg-[#F2F2F7]/95 dark:bg-[#1C1C1E]/95 [.amoled-mode_&]:bg-black backdrop-blur-2xl backdrop-saturate-180 border border-black/[0.06] dark:border-white/[0.08] shadow-2xl p-2.5 sm:p-3.5 lg:p-4 [@media(max-height:600px)]:p-2 gap-1 sm:gap-1.5 animate-modal-sheet'
       }
     >
       {/* Top Compact Header Band */}
-      <div className="shrink-0 flex items-start justify-between gap-1.5 sm:gap-2">
+      <div className="shrink-0 min-h-[42px] flex items-start justify-between gap-1.5 sm:gap-2 pb-1.5 border-b border-black/[0.06] dark:border-white/[0.08]">
         <div className="min-w-0 flex-1 space-y-0.5 [@media(orientation:portrait)_and_(max-height:680px)]:space-y-0">
           <div className="flex items-center gap-x-1.5 sm:gap-x-2 min-w-0 overflow-hidden">
             <h2 className="econ-modal-title font-extrabold tracking-tight text-neutral-900 dark:text-neutral-50 leading-none shrink-0">
@@ -375,7 +375,7 @@ export const MajorMacroMatrixModal: React.FC<MajorMacroMatrixModalProps> = ({
               : ''}
           </div>
 
-          <div className="text-[10px] sm:text-xs [@media(max-height:600px)]:text-[10px] font-semibold text-neutral-700 dark:text-neutral-200 leading-tight break-words">
+          <div className="text-[10px] sm:text-xs [@media(max-height:600px)]:text-[9.5px] [@media(max-height:600px)]:truncate font-semibold text-neutral-700 dark:text-neutral-200 leading-tight break-words">
             {dataset.headlineNote}
           </div>
         </div>
@@ -402,7 +402,7 @@ export const MajorMacroMatrixModal: React.FC<MajorMacroMatrixModalProps> = ({
       {/* Height-Adaptive Single-Viewport Matrix Table */}
       <div
         ref={tableScrollRef}
-        className="econ-matrix-cq relative flex-1 min-h-0 overflow-auto [@media(max-height:600px)]:flex-none [@media(max-height:600px)]:overflow-x-auto [@media(max-height:600px)]:overflow-y-visible touch-pan-x touch-pan-y overscroll-contain rounded-2xl border border-black/[0.06] dark:border-white/[0.08] bg-white dark:bg-[#1C1C1E] shadow-2xs"
+        className="econ-matrix-cq relative flex-1 min-h-0 overflow-auto touch-pan-x touch-pan-y overscroll-contain rounded-2xl border border-black/[0.06] dark:border-white/[0.08] bg-white dark:bg-[#1C1C1E] shadow-2xs"
       >
         <table className="econ-matrix-table w-full min-w-[540px] sm:min-w-0 border-separate">
           <thead className="sticky top-0 z-20 bg-[#F2F2F7] dark:bg-[#2C2C2E] [.amoled-mode_&]:bg-[#141416]">
@@ -611,8 +611,8 @@ export const MajorMacroMatrixModal: React.FC<MajorMacroMatrixModalProps> = ({
       </div>
 
       {/* Standalone Analytical Summary Card Below Matrix Table */}
-      <div className="shrink-0 space-y-1.5">
-        <div className="rounded-2xl bg-white dark:bg-[#1C1C1E] [.amoled-mode_&]:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.08] px-3 py-2 [@media(max-height:560px)]:py-1 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-[10.5px] sm:text-xs [@media(max-height:560px)]:text-[10px] shadow-2xs">
+      <div className="shrink-0 space-y-1 [@media(max-height:600px)]:space-y-0.5">
+        <div className="rounded-2xl bg-white dark:bg-[#1C1C1E] [.amoled-mode_&]:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.08] px-2.5 sm:px-3 py-1.5 [@media(max-height:600px)]:py-1 flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5 text-[10.5px] sm:text-xs [@media(max-height:600px)]:text-[9.5px] shadow-2xs">
           {selectedContext ? (
             <>
               <div className="min-w-0 flex-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 leading-snug">

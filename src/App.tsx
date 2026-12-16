@@ -22,7 +22,7 @@ import {
   loadCountdownsFromStorage,
   saveCountdownsToStorage,
 } from './utils/countdownStorage';
-import { refreshAll, syncAllAppData } from './utils/liveDataSync';
+import { refreshAll, syncAllAppData, isSyncBaselineStaleUtc } from './utils/liveDataSync';
 import {
   getSavedLocation,
   saveSavedLocation,
@@ -348,11 +348,60 @@ export function App() {
     };
   }, [settings]);
 
-  // 4. Immediate live data sync on launch via refreshAll UTC baseline (skipped when Offline Mode is enabled)
+  // 4. Unified Full Live Sync coordinator + initial launch, year-change, online & calendar-entry sync
   const lastSyncRef = useRef<number>(0);
+  const triggerFullLiveSync = useCallback(
+    async (
+      options: {
+        force?: boolean;
+        showToast?: boolean;
+        minCooldownMs?: number;
+        targetYear?: number;
+      } = {}
+    ) => {
+      if (settings.offlineMode) return null;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+      const nowMs = Date.now();
+      const cooldown = options.minCooldownMs ?? 0;
+      if (cooldown > 0 && nowMs - lastSyncRef.current < cooldown) {
+        return null;
+      }
+      lastSyncRef.current = nowMs;
+      const yearToSync = options.targetYear ?? currentDate.getFullYear();
+      const force = options.force ?? true;
+      if (options.showToast) {
+        setIsRefreshingAll(true);
+      }
+      try {
+        const loc = await (force
+          ? refreshAll(settings.language, yearToSync, weatherLocation, true)
+          : syncAllAppData(settings.language, yearToSync, weatherLocation, false));
+        if (loc) {
+          setWeatherLocation(loc);
+        }
+        lastSyncRef.current = Date.now();
+        if (options.showToast) {
+          setSyncFeedbackToast(ui.syncDoneNotice);
+          if (syncToastTimerRef.current) {
+            window.clearTimeout(syncToastTimerRef.current);
+          }
+          syncToastTimerRef.current = window.setTimeout(() => {
+            setSyncFeedbackToast(null);
+          }, 2600);
+        }
+        return loc;
+      } finally {
+        if (options.showToast) {
+          setIsRefreshingAll(false);
+        }
+      }
+    },
+    [settings.offlineMode, settings.language, currentDate, weatherLocation, ui.syncDoneNotice]
+  );
+
   useEffect(() => {
     let isMounted = true;
-    if (!settings.offlineMode) {
+    if (!settings.offlineMode && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
       lastSyncRef.current = Date.now();
       refreshAll(settings.language, currentDate.getFullYear(), weatherLocation, true).then((loc) => {
         if (isMounted && loc) {
@@ -374,11 +423,55 @@ export function App() {
     };
   }, []);
 
-  // Sync regional holidays whenever language or detected location changes (if online)
+  // Auto-sync whenever entering Calendar tab (including back stack / deep links), turning off Offline Mode, returning to foreground, or reconnecting online
+  const prevMainTabForSyncRef = useRef<MainNavTab>(mainTab);
+  useEffect(() => {
+    const prevTab = prevMainTabForSyncRef.current;
+    prevMainTabForSyncRef.current = mainTab;
+    if (mainTab === 'calendar' && prevTab !== 'calendar' && !settings.offlineMode) {
+      void triggerFullLiveSync({ force: true, minCooldownMs: 3000 });
+    }
+  }, [mainTab, settings.offlineMode, triggerFullLiveSync]);
+
+  const prevOfflineForSyncRef = useRef<boolean>(settings.offlineMode);
+  useEffect(() => {
+    const wasOffline = prevOfflineForSyncRef.current;
+    prevOfflineForSyncRef.current = settings.offlineMode;
+    if (wasOffline && !settings.offlineMode) {
+      void triggerFullLiveSync({ force: true });
+    }
+  }, [settings.offlineMode, triggerFullLiveSync]);
+
+  useEffect(() => {
+    const handleOnlineReconnect = () => {
+      if (!settings.offlineMode) {
+        void triggerFullLiveSync({ force: true, minCooldownMs: 3000 });
+      }
+    };
+    const handleVisibilityResume = () => {
+      if (document.visibilityState === 'visible' && mainTab === 'calendar' && !settings.offlineMode) {
+        if (isSyncBaselineStaleUtc(45_000)) {
+          void triggerFullLiveSync({ force: true, minCooldownMs: 10_000 });
+        }
+      }
+    };
+    window.addEventListener('online', handleOnlineReconnect);
+    document.addEventListener('visibilitychange', handleVisibilityResume);
+    return () => {
+      window.removeEventListener('online', handleOnlineReconnect);
+      document.removeEventListener('visibilitychange', handleVisibilityResume);
+    };
+  }, [mainTab, settings.offlineMode, triggerFullLiveSync]);
+
+  // Sync regional holidays whenever language, detected location, or browsed calendar year changes (if online)
+  const activeCalendarYear = currentDate.getFullYear();
   useEffect(() => {
     if (settings.offlineMode) return;
-    syncRegionalHolidaysOnline(currentDate.getFullYear(), settings.language, weatherLocation, false).catch(() => {});
-  }, [settings.language, settings.offlineMode, weatherLocation.country, weatherLocation.name]);
+    Promise.allSettled([
+      syncRegionalHolidaysOnline(activeCalendarYear, settings.language, weatherLocation, false),
+      syncRegionalHolidaysOnline(activeCalendarYear + 1, settings.language, weatherLocation, false),
+    ]).catch(() => {});
+  }, [activeCalendarYear, settings.language, settings.offlineMode, weatherLocation.country, weatherLocation.name]);
 
   // Idle-prefetch ExploreEnglishModal chunk & warm IndexedDB offline packs so full-offline launch always succeeds
   useEffect(() => {
@@ -647,15 +740,16 @@ export function App() {
         setMainTab(tab);
       }
       if (settings.offlineMode) return;
-      const nowMs = Date.now();
-      if (nowMs - lastSyncRef.current > 20000 || tab === 'tools') {
-        lastSyncRef.current = nowMs;
-        syncAllAppData(settings.language, currentDate.getFullYear(), weatherLocation).then((loc) => {
-          if (loc) setWeatherLocation(loc);
+      if (tab === 'calendar') {
+        void triggerFullLiveSync({ force: true, minCooldownMs: 3000 });
+      } else {
+        void triggerFullLiveSync({
+          force: tab === 'tools',
+          minCooldownMs: tab === 'tools' ? 5000 : 20000,
         });
       }
     },
-    [mainTab, hapticsEnabled, settings.language, settings.offlineMode, currentDate, weatherLocation]
+    [mainTab, hapticsEnabled, settings.offlineMode, triggerFullLiveSync]
   );
 
   const openMiniFocusForTask = useCallback(
@@ -865,29 +959,8 @@ export function App() {
       }, 2400);
       return;
     }
-    setIsRefreshingAll(true);
-    try {
-      const loc = await refreshAll(
-        settings.language,
-        currentDate.getFullYear(),
-        weatherLocation,
-        true
-      );
-      if (loc) {
-        setWeatherLocation(loc);
-      }
-      lastSyncRef.current = Date.now();
-      setSyncFeedbackToast(ui.syncDoneNotice);
-      if (syncToastTimerRef.current) {
-        window.clearTimeout(syncToastTimerRef.current);
-      }
-      syncToastTimerRef.current = window.setTimeout(() => {
-        setSyncFeedbackToast(null);
-      }, 2600);
-    } finally {
-      setIsRefreshingAll(false);
-    }
-  }, [isRefreshingAll, hapticsEnabled, settings.language, settings.offlineMode, currentDate, weatherLocation, ui]);
+    await triggerFullLiveSync({ force: true, showToast: true });
+  }, [isRefreshingAll, hapticsEnabled, settings.offlineMode, ui.syncOfflineNotice, triggerFullLiveSync]);
 
   // Date Navigation
   const handlePrev = useCallback(() => {

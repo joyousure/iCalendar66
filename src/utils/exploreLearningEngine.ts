@@ -1,6 +1,6 @@
 /**
  * 100% Local Offline K12 Taxonomy & Adaptive Prerequisite Diagnostic Engine.
- * Reads static JSON assets exclusively from `src/data/k12/` via assetLoader with an in-memory Map cache.
+ * Reads static JSON assets exclusively from `public/data/k12/` (`./data/k12/`) via assetLoader + IndexedDB cache.
  * All learning records, mistakes, diagnostic battle reports, and 7-day study plans
  * persist in the unified `openAppDB()` IndexedDB (`learning_records` & `mistake_book`).
  */
@@ -1280,7 +1280,7 @@ export function build7DayStudyPlanFromReport(
 }
 
 // -------------------------------------------------------------
-// Core Dataset & Shard Loaders (Consolidated src/data/k12/)
+// Core Dataset & Shard Loaders (Externalized public/data/k12/)
 // -------------------------------------------------------------
 
 export const TAXONOMY_DATASET_VERSION = 'v2026.11.27';
@@ -1445,7 +1445,7 @@ export async function loadExploreCoreDataset(): Promise<CoreTaxonomyDataset> {
 }
 
 /**
- * Loads ONLY the requested subject's sharded question file from `src/data/k12/questions/${subject}.json`.
+ * Loads ONLY the requested subject's sharded question file from `./data/k12/questions/${subject}.json`.
  * Strictly locked to the 11 subjects; never touches monolithic `questions.json`.
  */
 export async function loadSubjectQuestions(subject: TaxonomySubject): Promise<TaxonomyQuestion[]> {
@@ -1455,7 +1455,7 @@ export async function loadSubjectQuestions(subject: TaxonomySubject): Promise<Ta
 }
 
 /**
- * Loads 沪教版 (上海教育出版社) Elementary Math mapping from `src/data/k12/mappings/hujiao-math.json`.
+ * Loads 沪教版 (上海教育出版社) Elementary Math mapping from `./data/k12/mappings/hujiao-math.json`.
  */
 export async function loadHujiaoMathVolumes(
   topicMap: Map<string, TaxonomyTopic>

@@ -92,7 +92,6 @@ import {
   buildDiagnosticBattleReport,
   build7DayStudyPlanFromReport,
 } from '../utils/exploreLearningEngine';
-import { CircleBackButton } from './IosNavChrome';
 
 export type ExploreStudioTab = 'learn' | 'diagnose' | 'mistakes' | 'english_standards' | 'ielts';
 
@@ -244,6 +243,39 @@ export const ExploreLearningView: React.FC<ExploreLearningViewProps> = ({
     }, 3200);
   }, []);
 
+  const [isLgDesktop, setIsLgDesktop] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : true
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const sync = () => setIsLgDesktop(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  const isLearnStageLayerActive = !isLgDesktop && studioTab === 'learn' && mobilePane === 'stage';
+  const isDiagActiveLayer = studioTab === 'diagnose' && Boolean(diagSession || diagReport);
+
+  useSystemBackLayer(
+    isLearnStageLayerActive && !topologyDrawerTopicId && !isBackupModalOpen,
+    () => setMobilePane('outline'),
+    BACK_PRIORITY.SUB_VIEW + 5,
+    'explore-learn-stage'
+  );
+
+  useSystemBackLayer(
+    isDiagActiveLayer && !topologyDrawerTopicId && !isBackupModalOpen,
+    () => {
+      setDiagSession(null);
+      setDiagStepFeedback(null);
+      setDiagReport(null);
+    },
+    BACK_PRIORITY.SUB_VIEW + 8,
+    'explore-diag-session'
+  );
+
   useSystemBackLayer(
     Boolean(topologyDrawerTopicId),
     () => setTopologyDrawerTopicId(null),
@@ -254,7 +286,7 @@ export const ExploreLearningView: React.FC<ExploreLearningViewProps> = ({
   useSystemBackLayer(
     isBackupModalOpen,
     () => setIsBackupModalOpen(false),
-    BACK_PRIORITY.MODAL,
+    BACK_PRIORITY.MODAL + 5,
     'explore-backup-modal'
   );
 
@@ -1142,20 +1174,14 @@ export const ExploreLearningView: React.FC<ExploreLearningViewProps> = ({
 
       {/* ==================== COMPACT LIQUID GLASS HEADER ==================== */}
       <header className="sticky top-0 z-20 bg-[#F2F2F7]/80 dark:bg-black/80 backdrop-blur-2xl backdrop-saturate-180 border-b border-black/[0.06] dark:border-white/[0.08]">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 pt-[max(0.65rem,var(--safe-top,env(safe-area-inset-top)))] pb-2.5 space-y-2">
-          <div className="flex items-center justify-between gap-2">
+        <div className="max-w-7xl mx-auto px-3 sm:px-5 pt-[max(0.5rem,var(--safe-top,env(safe-area-inset-top)))] sm:pt-3 [@media(max-height:580px)]:pt-[max(0.35rem,var(--safe-top,env(safe-area-inset-top)))] pb-2 space-y-2">
+          <div className="min-h-[36px] flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              {onBack && (
-                <CircleBackButton
-                  onClick={onBack}
-                  ariaLabel={settings.language === 'zh-TW' ? '返回' : settings.language.startsWith('zh') ? '返回' : 'Back'}
-                />
-              )}
-              <div className="w-8 h-8 rounded-xl bg-black/[0.06] dark:bg-white/[0.10] text-neutral-800 dark:text-white flex items-center justify-center shrink-0">
+              <div className="w-7 h-7 rounded-xl bg-black/[0.06] dark:bg-white/[0.10] text-[var(--ios-accent)] flex items-center justify-center shrink-0">
                 <Compass className="w-4 h-4 stroke-[1.75]" />
               </div>
               <div className="min-w-0">
-                <h1 className="text-sm sm:text-base font-extrabold tracking-tight text-neutral-900 dark:text-white truncate">
+                <h1 className="text-base sm:text-lg font-extrabold tracking-tight text-neutral-950 dark:text-neutral-50 truncate">
                   {settings.language === 'zh-TW'
                     ? '學習中心'
                     : settings.language.startsWith('zh')
@@ -1165,7 +1191,7 @@ export const ExploreLearningView: React.FC<ExploreLearningViewProps> = ({
               </div>
             </div>
 
-            {/* Compact Right Micro-Badge + Global Backup Trigger */}
+            {/* Compact Right Micro-Badge + Global Backup Trigger + Unified Close */}
             <div className="flex items-center gap-1.5 shrink-0">
               <div className="hidden xs:flex items-center gap-2 px-2.5 py-1 rounded-full bg-white dark:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.08] text-[11px] font-mono tabular-nums">
                 <span className="inline-flex items-center gap-1 text-neutral-700 dark:text-neutral-200 font-bold">
@@ -1189,8 +1215,15 @@ export const ExploreLearningView: React.FC<ExploreLearningViewProps> = ({
                 title="备份或恢复学习记录与错题本"
               >
                 <Download className="w-3.5 h-3.5 stroke-[1.75]" />
-                <span>备份</span>
+                <span className="hidden sm:inline">备份</span>
               </button>
+              {onBack && (
+                <CircleCloseButton
+                  onClick={onBack}
+                  ariaLabel="关闭"
+                  dataBack={!topologyDrawerTopicId && !isBackupModalOpen}
+                />
+              )}
             </div>
           </div>
 

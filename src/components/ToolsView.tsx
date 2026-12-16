@@ -251,7 +251,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
   }, [toolsResetSeq, closeToolDetail]);
 
   useSystemBackLayer(
-    viewMode === 'detail',
+    viewMode === 'detail' && activeTab !== 'guanlan',
     closeToolDetail,
     BACK_PRIORITY.SUB_VIEW,
     'tools-detail'
@@ -286,6 +286,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
   const [lastPolymarketUpdateTime, setLastPolymarketUpdateTime] = useState<string>('');
   const [isMetalDrawerOpen, setIsMetalDrawerOpen] = useState(false);
   const [isOpinionsMobileReaderOpen, setIsOpinionsMobileReaderOpen] = useState(false);
+  const [isLifeGuideMobileReaderOpen, setIsLifeGuideMobileReaderOpen] = useState(false);
   const [metalRefreshSeq, setMetalRefreshSeq] = useState(0);
   const [lastMetalUpdateTime, setLastMetalUpdateTime] = useState<string>('');
   useEffect(() => {
@@ -301,6 +302,14 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
       setIsPolymarketOverlayOpen(false);
     }
   }, [viewMode, activeTab, marketCategoryTab]);
+  useEffect(() => {
+    if (viewMode !== 'detail' || activeTab !== 'opinions') {
+      setIsOpinionsMobileReaderOpen(false);
+    }
+    if (viewMode !== 'detail' || activeTab !== 'life_guide') {
+      setIsLifeGuideMobileReaderOpen(false);
+    }
+  }, [viewMode, activeTab]);
   useEffect(() => {
     const isDetail = viewMode === 'detail';
     onSuppressFabChange?.(isDetail);
@@ -1132,6 +1141,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
     activeTab === 'guanlan' ||
     Boolean(selectedQuote) ||
     (activeTab === 'opinions' && isOpinionsMobileReaderOpen) ||
+    (activeTab === 'life_guide' && isLifeGuideMobileReaderOpen) ||
     (activeTab === 'stocks' &&
       ((marketCategoryTab === 'energy' && isEnergyOverlayOpen) ||
         (marketCategoryTab === 'metal' && isMetalDrawerOpen) ||
@@ -1166,11 +1176,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
           ? `pt-0 px-0 pb-0 bg-[#F2F2F7] dark:bg-black [.amoled-mode_&]:bg-black ${
               isFullWidthEmbeddedDetail ? 'max-w-none' : 'max-w-7xl'
             } select-none`
-          : `${
-              isStocksSplitDetail
-                ? 'pt-[max(0.45rem,var(--safe-top,env(safe-area-inset-top)))] md:pt-[max(0.5rem,var(--safe-top,env(safe-area-inset-top)))] px-3 pb-1.5 sm:px-5 md:pb-2'
-                : 'pt-[max(0.9rem,calc(var(--safe-top,env(safe-area-inset-top))+0.45rem))] sm:pt-[max(1.25rem,calc(var(--safe-top,env(safe-area-inset-top))+0.65rem))] [@media(max-height:560px)]:pt-[max(0.45rem,var(--safe-top,env(safe-area-inset-top)))] px-3 pb-1.5 sm:px-5 sm:pb-3 [@media(max-height:560px)]:px-2.5 [@media(max-height:560px)]:pb-1'
-            } bg-[#F2F2F7] dark:bg-black [.amoled-mode_&]:bg-black ${
+          : `pt-[max(0.5rem,var(--safe-top,env(safe-area-inset-top)))] sm:pt-3 [@media(max-height:580px)]:pt-[max(0.35rem,var(--safe-top,env(safe-area-inset-top)))] px-3 sm:px-5 pb-1.5 md:pb-2 bg-[#F2F2F7] dark:bg-black [.amoled-mode_&]:bg-black ${
               isOpinionsDetail ? 'max-w-[1440px] select-text' : isStocksSplitDetail ? 'max-w-[1440px] select-none' : 'max-w-7xl select-none'
             }`
       }`}
@@ -1216,6 +1222,8 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
               ? 'pb-0 md:pb-0'
               : activeTab === 'travel' ||
                 activeTab === 'countdowns' ||
+                activeTab === 'rates' ||
+                activeTab === 'calc' ||
                 isSpeedtestDetail ||
                 isFullWidthEmbeddedDetail
               ? 'pb-0'
@@ -1229,11 +1237,11 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
         {/* ================= TAB 1: 📈 股市能源 (3大独立分类卡片 + 点击展开Google财经交互图表) ================= */}
         {activeTab === 'stocks' && (
           <div className="h-full flex flex-col justify-between overflow-hidden gap-1.5 md:gap-2">
-            {/* Compact Header: <768px 2-row | >=768px single 44px row */}
-            <div className="flex flex-col md:flex-row md:items-center md:justify-between md:h-11 md:min-h-[44px] md:max-h-[44px] [@media(orientation:landscape)_and_(max-height:600px)]:flex-row [@media(orientation:landscape)_and_(max-height:600px)]:items-center [@media(orientation:landscape)_and_(max-height:600px)]:justify-between gap-1.5 md:gap-3 border-b border-black/[0.06] dark:border-white/[0.08] pb-1.5 md:pb-0 shrink-0">
+            {/* Unified Header: <768px 2-row | >=768px single 44px row */}
+            <div className="flex flex-col md:flex-row md:items-center md:justify-between md:min-h-[44px] [@media(orientation:landscape)_and_(max-height:600px)]:flex-row [@media(orientation:landscape)_and_(max-height:600px)]:items-center [@media(orientation:landscape)_and_(max-height:600px)]:justify-between gap-1.5 md:gap-3 border-b border-black/[0.06] dark:border-white/[0.08] pb-2 [@media(max-height:580px)]:pb-1.5 md:pb-2 shrink-0">
               <div className="flex items-center justify-between gap-2 min-w-0">
                 <div className="flex items-center gap-2 min-w-0">
-                  <h2 className="text-base font-black text-neutral-900 dark:text-neutral-100 flex items-center gap-2 truncate">
+                  <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-neutral-950 dark:text-neutral-50 flex items-center gap-2 truncate">
                     <Activity className="w-4 h-4 text-[var(--ios-accent)] shrink-0" strokeWidth={1.75} />
                     <span className="truncate">{ui.toolTabStocks}</span>
                   </h2>
@@ -1243,12 +1251,12 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
                     disabled={stocksSyncActive}
                     title={ui.toolRefreshLive}
                     aria-label={ui.toolRefreshLive}
-                    className="relative w-7 h-7 rounded-xl bg-[var(--ios-accent)]/12 hover:bg-[var(--ios-accent)]/20 text-[var(--ios-accent)] border border-[var(--ios-accent)]/20 flex items-center justify-center active:scale-95 transition-all cursor-pointer shrink-0"
+                    className="relative w-8 h-8 rounded-full bg-[var(--ios-accent)]/12 hover:bg-[var(--ios-accent)]/20 text-[var(--ios-accent)] border border-[var(--ios-accent)]/20 flex items-center justify-center active:scale-95 transition-all cursor-pointer shrink-0"
                   >
                     {stocksSyncActive && (
                       <span
                         aria-hidden="true"
-                        className="pointer-events-none absolute -inset-1 rounded-2xl border border-[var(--ios-accent)]/55 animate-sync-halo"
+                        className="pointer-events-none absolute -inset-1 rounded-full border border-[var(--ios-accent)]/55 animate-sync-halo"
                       />
                     )}
                     <RefreshCw className={`w-3.5 h-3.5 ${stocksSyncActive ? 'animate-spin' : ''}`} strokeWidth={1.75} />
@@ -1704,11 +1712,11 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
 
           return (
             <div className="max-w-6xl mx-auto w-full h-full flex flex-col overflow-hidden gap-1.5">
-              {/* Header Bar */}
-              <div className="flex items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.08] pb-1.5 shrink-0">
+              {/* Unified Header Bar */}
+              <div className="min-h-[44px] flex items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.08] pb-2 [@media(max-height:580px)]:pb-1.5 shrink-0">
                 <div className="flex-1 min-w-0 space-y-0.5">
                   <div className="flex items-center gap-2 min-w-0">
-                    <h2 className="text-sm sm:text-base font-black text-neutral-900 dark:text-neutral-100 flex items-center gap-1.5 truncate">
+                    <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-neutral-950 dark:text-neutral-50 flex items-center gap-1.5 truncate">
                       <ArrowRightLeft className="w-4 h-4 text-[var(--ios-accent)] shrink-0" strokeWidth={1.75} />
                       <span className="truncate">{ui.toolTabForex}</span>
                     </h2>
@@ -1718,12 +1726,12 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
                       disabled={isForexRefreshing}
                       title={ui.toolRefreshLive}
                       aria-label={ui.toolRefreshLive}
-                      className="relative w-7 h-7 rounded-xl bg-[var(--ios-accent)]/12 hover:bg-[var(--ios-accent)]/20 text-[var(--ios-accent)] border border-[var(--ios-accent)]/20 flex items-center justify-center active:scale-95 transition-all cursor-pointer shrink-0"
+                      className="relative w-8 h-8 rounded-full bg-[var(--ios-accent)]/12 hover:bg-[var(--ios-accent)]/20 text-[var(--ios-accent)] border border-[var(--ios-accent)]/20 flex items-center justify-center active:scale-95 transition-all cursor-pointer shrink-0"
                     >
                       {isForexRefreshing && (
                         <span
                           aria-hidden="true"
-                          className="pointer-events-none absolute -inset-1 rounded-2xl border border-[var(--ios-accent)]/55 animate-sync-halo"
+                          className="pointer-events-none absolute -inset-1 rounded-full border border-[var(--ios-accent)]/55 animate-sync-halo"
                         />
                       )}
                       <RefreshCw className={`w-3.5 h-3.5 ${isForexRefreshing ? 'animate-spin' : ''}`} strokeWidth={1.75} />
@@ -2403,6 +2411,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
               closeButton={toolCloseBtn}
               onToast={showToast}
               initialEntryRequest={lifeGuideRequestedEntry}
+              onMobileReaderOpenChange={setIsLifeGuideMobileReaderOpen}
             />
           </Suspense>
         )}

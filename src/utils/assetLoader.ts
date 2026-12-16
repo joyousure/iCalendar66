@@ -1,64 +1,49 @@
 import { kvCacheGet, kvCacheSet } from './offlineDb';
 
-const ASSET_CACHE_PREFIX = 'asset_json_v2:';
+const ASSET_CACHE_PREFIX = 'asset_json_v3:';
 const MAX_MEMORY_ENTRIES = 64;
 
 const memoryCache = new Map<string, unknown>();
 const inFlightRequests = new Map<string, Promise<unknown>>();
-
-const K12_ASSET_URLS = import.meta.glob<string>('../data/k12/**/*.json', {
-  query: '?url',
-  import: 'default',
-  eager: true,
-});
-
-const LIFE_GUIDE_ASSET_URLS = import.meta.glob<string>('../data/lifeGuide*.json', {
-  query: '?url',
-  import: 'default',
-  eager: true,
-});
-
-const CONSOLIDATED_ASSET_URL_MAP = new Map<string, string>();
-
-for (const [rawKey, url] of Object.entries(K12_ASSET_URLS)) {
-  const rel = rawKey.replace(/\\/g, '/').replace(/^\.\.\/data\/k12\//, '');
-  CONSOLIDATED_ASSET_URL_MAP.set(`k12-data/${rel}`, url);
-  CONSOLIDATED_ASSET_URL_MAP.set(`src/data/k12/${rel}`, url);
-}
-
-for (const [rawKey, url] of Object.entries(LIFE_GUIDE_ASSET_URLS)) {
-  const rel = rawKey.replace(/\\/g, '/').replace(/^\.\.\/data\//, '');
-  CONSOLIDATED_ASSET_URL_MAP.set(`data/${rel}`, url);
-  CONSOLIDATED_ASSET_URL_MAP.set(`src/data/${rel}`, url);
-  CONSOLIDATED_ASSET_URL_MAP.set(rel, url);
-}
 
 export interface LoadAssetOptions {
   /** Whether to persist and read from IndexedDB kv_cache (default: true). */
   useIndexedDb?: boolean;
   /** Whether to retain parsed JSON in bounded in-memory LRU cache (default: true). */
   useMemoryCache?: boolean;
-  /** Bypass caches and force reload from bundled asset/server. */
+  /** Bypass caches and force reload from bundled public/data asset. */
   forceReload?: boolean;
 }
 
+function normalizeRelativeDataKey(assetPath: string): string {
+  const clean = assetPath.replace(/\\/g, '/').replace(/^\/+/, '').replace(/^\.\//, '');
+  if (clean.startsWith('k12-data/')) {
+    return `data/k12/${clean.slice('k12-data/'.length)}`;
+  }
+  if (clean.startsWith('src/data/k12/')) {
+    return `data/k12/${clean.slice('src/data/k12/'.length)}`;
+  }
+  if (clean === 'data/lifeGuideBook.json' || clean === 'lifeGuideBook.json' || clean === 'src/data/lifeGuideBook.json') {
+    return 'data/life-guide/lifeGuideBook.json';
+  }
+  if (clean === 'data/lifeGuideDocs.json' || clean === 'lifeGuideDocs.json' || clean === 'src/data/lifeGuideDocs.json') {
+    return 'data/life-guide/lifeGuideDocs.json';
+  }
+  return clean;
+}
+
 /**
- * Resolves consolidated `src/data` asset URLs (via Vite static `?url` imports)
- * or falls back to base-relative paths (`./data/macro.json`, `./data/opinions.json`).
+ * Resolves `public/data/*` assets strictly as base-relative URLs (`./data/...`)
+ * so both Web PWA subpaths and Capacitor Android APK WebView never hit root 404s.
  */
 export function resolveRelativeAssetUrl(assetPath: string): string {
-  const clean = assetPath.replace(/\\/g, '/').replace(/^\/+/, '').replace(/^\.\//, '');
-  const mappedUrl = CONSOLIDATED_ASSET_URL_MAP.get(clean);
-  if (mappedUrl) {
-    return mappedUrl;
-  }
-
+  const clean = normalizeRelativeDataKey(assetPath);
   const base =
     typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL
       ? import.meta.env.BASE_URL
       : './';
 
-  if (base === './' || base === '') {
+  if (base === './' || base === '' || base === '/') {
     return `./${clean}`;
   }
   const normalizedBase = base.endsWith('/') ? base : `${base}/`;
@@ -99,7 +84,7 @@ export function loadJsonAsset<T>(
     forceReload = false,
   } = options;
 
-  const cleanKey = assetPath.replace(/\\/g, '/').replace(/^\/+/, '').replace(/^\.\//, '');
+  const cleanKey = normalizeRelativeDataKey(assetPath);
   const url = resolveRelativeAssetUrl(cleanKey);
 
   if (!forceReload && useMemoryCache && memoryCache.has(cleanKey)) {
@@ -152,8 +137,8 @@ export function normalizeK12AssetPath(relPath: string): string {
   const clean = relPath
     .replace(/\\/g, '/')
     .replace(/^\.?\//, '')
-    .replace(/^(?:src\/data\/k12|k12-data)\//, '');
-  return `k12-data/${clean}`;
+    .replace(/^(?:public\/data\/k12|data\/k12|src\/data\/k12|k12-data)\//, '');
+  return `data/k12/${clean}`;
 }
 
 export function loadK12JsonAsset<T>(
@@ -168,6 +153,6 @@ export function clearAssetMemoryCache(assetPath?: string): void {
     memoryCache.clear();
     return;
   }
-  const cleanKey = assetPath.replace(/\\/g, '/').replace(/^\/+/, '').replace(/^\.\//, '');
+  const cleanKey = normalizeRelativeDataKey(assetPath);
   memoryCache.delete(cleanKey);
 }

@@ -2426,15 +2426,15 @@ export const TravelPanel: React.FC<TravelPanelProps> = ({
 
   return (
     <div className="relative h-full max-h-[100dvh] flex flex-col max-w-7xl mx-auto w-full min-h-0 overflow-hidden">
-      {/* Row 1: Compact Single-Line Header + Dual-Tab Switcher + Actions */}
-      <div className="flex items-center justify-between gap-2 pb-2 border-b border-black/[0.06] dark:border-white/[0.08] shrink-0">
+      {/* Row 1: Unified Single-Line Header + Dual-Tab Switcher + Actions */}
+      <div className="min-h-[44px] flex items-center justify-between gap-2 pb-2 border-b border-black/[0.06] dark:border-white/[0.08] shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <div className="w-8 h-8 rounded-xl bg-sky-500/12 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
+          <div className="w-7 h-7 rounded-xl bg-sky-500/12 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
             <Train className="w-4 h-4" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-[15px] font-black text-neutral-900 dark:text-neutral-100 truncate">
+              <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-neutral-950 dark:text-neutral-50 truncate">
                 {isTw ? '交通出行' : isZh ? '交通出行' : 'Transit'}
               </h2>
               <span className={`inline-flex items-center gap-1 text-[10.5px] font-semibold tabular-nums truncate ${syncStatusUi.textClass}`}>
@@ -2475,7 +2475,7 @@ export const TravelPanel: React.FC<TravelPanelProps> = ({
           </button>
         </div>
 
-        {/* Right Actions: Route Star, Saved Modal, + 自填, Refresh, Close X */}
+        {/* Right Actions: Route Star, Saved Modal, Refresh, Close X */}
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
@@ -2494,14 +2494,14 @@ export const TravelPanel: React.FC<TravelPanelProps> = ({
                 : 'Saved routes'
             }
             aria-label={isZh ? '路线收藏星标' : 'Route star'}
-            className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+            className={`w-8 h-8 rounded-full border flex items-center justify-center transition-colors cursor-pointer ${
               isCurrentRouteSaved || (activeRoutePairId === null && showFavsOnly)
                 ? 'bg-amber-500/15 border-amber-400/50 text-amber-500'
                 : 'bg-white dark:bg-[#1C1C1E] border-black/[0.06] dark:border-white/[0.08] text-neutral-500 dark:text-neutral-400'
             }`}
           >
             <Star
-              className={`w-4 h-4 ${
+              className={`w-3.5 h-3.5 ${
                 isCurrentRouteSaved || (activeRoutePairId === null && showFavsOnly) ? 'fill-current' : ''
               }`}
             />
@@ -2512,13 +2512,13 @@ export const TravelPanel: React.FC<TravelPanelProps> = ({
             onClick={openSavedRoutesModal}
             aria-label={isZh ? '收藏路线列表' : 'Saved routes list'}
             title={isZh ? '收藏路线' : 'Saved Routes'}
-            className={`relative w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+            className={`relative w-8 h-8 rounded-full border flex items-center justify-center transition-colors cursor-pointer ${
               showFavsOnly
                 ? 'bg-amber-500/15 border-amber-400/50 text-amber-600 dark:text-amber-400'
                 : 'bg-white dark:bg-[#1C1C1E] border-black/[0.06] dark:border-white/[0.08] text-neutral-500 dark:text-neutral-400'
             }`}
           >
-            <Bookmark className="w-4 h-4" />
+            <Bookmark className="w-3.5 h-3.5" />
             {savedRoutes.length + favIds.length > 0 && (
               <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-white text-[9px] font-black tabular-nums flex items-center justify-center leading-none">
                 {savedRoutes.length + favIds.length}
@@ -2537,9 +2537,9 @@ export const TravelPanel: React.FC<TravelPanelProps> = ({
             }}
             disabled={isQuerySyncing}
             aria-label={isZh ? '刷新班次' : 'Refresh'}
-            className="w-9 h-9 rounded-xl bg-white dark:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.08] text-neutral-600 dark:text-neutral-300 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50"
+            className="w-8 h-8 rounded-full bg-white dark:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.08] text-neutral-600 dark:text-neutral-300 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50"
           >
-            <RefreshCw className={`w-4 h-4 ${isQuerySyncing ? 'animate-spin text-sky-500' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${isQuerySyncing ? 'animate-spin text-sky-500' : ''}`} />
           </button>
 
           <CircleCloseButton

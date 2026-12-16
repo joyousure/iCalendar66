@@ -1,7 +1,7 @@
 import { Language } from '../types/calendar';
 import { WeatherLocation } from '../types/weather';
 import { detectCurrentLocation, fetchWeatherData } from './weatherService';
-import { autoLoadChineseHolidays, fetchChineseHolidaysOnline } from './holidayCn';
+import { autoLoadChineseHolidays } from './holidayCn';
 import { syncRegionalHolidaysOnline } from './holidayParser';
 import { loadSettingsFromStorage } from './storage';
 import { fetchWithTimeout } from './network';
@@ -784,10 +784,14 @@ export function isSyncBaselineStaleUtc(maxAgeMs: number = 15 * 60 * 1000): boole
 
 let syncInFlight: Promise<WeatherLocation | null> | null = null;
 let activeSyncToken: symbol | null = null;
+let lastSyncStartedAtMs = 0;
+let lastNetworkProbeAtMs = 0;
 
 /**
- * Synchronizes all live data streams across modules on app launch and module entry:
- * Geolocation, Weather, Statutory Holidays, Financial Markets, Forex Rates, and Network Info.
+ * Synchronizes all live data streams across modules on app launch and calendar/module entry:
+ * Geolocation, Weather & AQI, Statutory/Regional Holidays, Financial Markets, 4-Source Forex,
+ * Benchmark Rates, Macro Indicators, Energy Chain, Polymarket Pulse, GuanLan Macro Engine,
+ * Travel Clock, Opinions, and Network Diagnostics.
  */
 export async function syncAllAppData(
   language: Language,
@@ -798,11 +802,19 @@ export async function syncAllAppData(
   if (loadSettingsFromStorage().offlineMode) {
     return existingLocation || null;
   }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return existingLocation || null;
+  }
+
+  const nowMs = Date.now();
   const effectiveForce = forceRefresh || isSyncBaselineStaleUtc();
-  if (syncInFlight && !effectiveForce) return syncInFlight;
+  if (syncInFlight && (!effectiveForce || nowMs - lastSyncStartedAtMs < 2500)) {
+    return syncInFlight;
+  }
 
   const token = Symbol('live-sync');
   activeSyncToken = token;
+  lastSyncStartedAtMs = nowMs;
 
   syncInFlight = (async () => {
     const startUtc = Date.now();
@@ -813,63 +825,110 @@ export async function syncAllAppData(
     );
 
     try {
-      let resolvedLoc = existingLocation || null;
+      const { getSavedLocation, getLocalizedDefaultLocation, isSameWeatherLocation } = await import('./weatherService');
+      const { resolveHolidayRegion } = await import('./holidayParser');
+      const seedLoc = existingLocation || getSavedLocation() || getLocalizedDefaultLocation(language);
+      let resolvedLoc: WeatherLocation | null = seedLoc;
 
-      // 1. Geolocation + Weather (plus Air Quality)
-      const locTask = (async () => {
+      const currentSysYear = new Date().getFullYear();
+      const holidayYears = Array.from(new Set([year, year + 1, currentSysYear, currentSysYear + 1]));
+
+      // 1. Immediate Weather + Holiday sync for known seed location (zero GPS wait!)
+      const seedWeatherTask = fetchWeatherData(seedLoc, language, effectiveForce).catch(() => null);
+      const seedHolidayTasks = holidayYears.map((targetYear) =>
+        effectiveForce
+          ? syncRegionalHolidaysOnline(targetYear, language, seedLoc, false)
+          : Promise.allSettled([
+              Promise.resolve(autoLoadChineseHolidays(targetYear)),
+              syncRegionalHolidaysOnline(targetYear, language, seedLoc, false),
+            ])
+      );
+
+      // 2. Concurrent Geolocation detection — re-syncs weather/holidays only if region/coords changed
+      const locRefreshTask = (async () => {
         try {
-          const detected = await detectCurrentLocation();
-          if (detected) {
-            resolvedLoc = detected;
+          const detected = await detectCurrentLocation(language);
+          if (!detected) return;
+          const moved = !isSameWeatherLocation(seedLoc, detected);
+          const seedRegion = resolveHolidayRegion(seedLoc, language);
+          const detectedRegion = resolveHolidayRegion(detected, language);
+          resolvedLoc = detected;
+          window.dispatchEvent(new CustomEvent('location-updated', { detail: detected }));
+          if (moved) {
             await fetchWeatherData(detected, language, effectiveForce);
-            window.dispatchEvent(new CustomEvent('location-updated', { detail: detected }));
-          } else if (existingLocation) {
-            await fetchWeatherData(existingLocation, language, effectiveForce);
+          }
+          if (detectedRegion !== seedRegion) {
+            await Promise.allSettled(
+              holidayYears.map((targetYear) =>
+                syncRegionalHolidaysOnline(targetYear, language, detected, false)
+              )
+            );
           }
         } catch {}
       })();
 
-      // 2. Statutory & Regional Holidays (wait for locTask so regional holidays match detected country/region)
-      const regionalHolidayTask = locTask.then(() =>
-        syncRegionalHolidaysOnline(year, language, resolvedLoc, false)
-      );
-      const holidayTask = effectiveForce
-        ? Promise.allSettled([
-            fetchChineseHolidaysOnline(year),
-            fetchChineseHolidaysOnline(year + 1),
-            regionalHolidayTask,
-          ])
-        : Promise.allSettled([
-            Promise.resolve(autoLoadChineseHolidays(year)),
-            regionalHolidayTask,
-          ]);
-
-      // 3. Live Market Quotes, Forex, Benchmark Interest Rates & Macro Indicators (dynamic chunk load)
-      const [financeMod, travelMod] = await Promise.all([
+      // 3. Dynamic chunks for Finance, Energy, Polymarket, GuanLan, Travel, Opinions
+      const [financeMod, travelMod, energyMod, polyMod, guanLanMod, dbMod] = await Promise.all([
         import('./financeService'),
         import('./travelLiveSync'),
+        import('./energyMarketService').catch(() => null),
+        import('./polymarketService').catch(() => null),
+        import('../services/guanLanEngine').catch(() => null),
+        import('./offlineDb').catch(() => null),
       ]);
+
       const marketTask = financeMod.fetchAllLiveMarketQuotes(effectiveForce);
       const forexTask = financeMod.fetchLiveForexRates(effectiveForce);
       const ratesTask = financeMod.fetchLiveBenchmarkRates(effectiveForce);
       const macroTask = financeMod.fetchLiveMacroIndicators(effectiveForce);
       const majorMacroTask = financeMod.fetchLiveMajorMacroMatrix(effectiveForce);
 
-      // 4. Live Client IP / ISP / Diagnostics + Live Travel & Opinions Sync
-      const networkTask = fetchLiveNetworkInfo();
+      const energyTask = energyMod
+        ? (async () => {
+            const [customList, existingQuotes] = await Promise.all([
+              energyMod.loadCustomEnergyWatchlistIdb().catch(() => []),
+              energyMod.loadCachedEnergyQuotesIdb().catch(() => ({})),
+            ]);
+            const mergedInstruments = [
+              ...energyMod.DEFAULT_ENERGY_INSTRUMENTS,
+              ...customList.filter(
+                (c) => !energyMod.DEFAULT_ENERGY_INSTRUMENTS.some((d) => d.symbol === c.symbol)
+              ),
+            ];
+            return energyMod.fetchAllEnergyMarketQuotes(mergedInstruments, existingQuotes);
+          })()
+        : Promise.resolve(null);
+
+      const polyTask = polyMod ? polyMod.fetchPolymarketMacroPulse(effectiveForce) : Promise.resolve(null);
+      const guanLanTask = guanLanMod
+        ? guanLanMod.refreshGuanLanFullSnapshot(false)
+        : Promise.resolve(null);
+
+      const shouldProbeNetwork = effectiveForce || startUtc - lastNetworkProbeAtMs > 60_000;
+      const networkTask = shouldProbeNetwork
+        ? fetchLiveNetworkInfo().then((info) => {
+            lastNetworkProbeAtMs = Date.now();
+            return info;
+          })
+        : Promise.resolve(null);
+
       const travelTask = travelMod.fetchLiveTravelSync(effectiveForce);
-      const opinionsTask = import('./offlineDb')
-        .then((dbMod) => dbMod.harvestLiveOpinionsIdb(false))
-        .catch(() => null);
+      const opinionsTask = dbMod
+        ? dbMod.harvestLiveOpinionsIdb(effectiveForce).catch(() => null)
+        : Promise.resolve(null);
 
       await Promise.allSettled([
-        locTask,
-        holidayTask,
+        seedWeatherTask,
+        ...seedHolidayTasks,
+        locRefreshTask,
         marketTask,
         forexTask,
         ratesTask,
         macroTask,
         majorMacroTask,
+        energyTask,
+        polyTask,
+        guanLanTask,
         networkTask,
         travelTask,
         opinionsTask,
@@ -900,7 +959,7 @@ export async function syncAllAppData(
 
 /**
  * Forces a full cross-module refresh anchored to the latest UTC timestamp baseline
- * (financial markets, macro indicators, forex, weather, holidays, and network diagnostics).
+ * (weather, holidays, financial markets, forex, energy, Polymarket, GuanLan, macro, travel, opinions, and network diagnostics).
  */
 export async function refreshAll(
   language: Language,

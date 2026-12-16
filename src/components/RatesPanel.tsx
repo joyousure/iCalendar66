@@ -823,11 +823,11 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
   const showInterestFirstLongWarning = loanMethod === 'interest_first' && maxLoanYears > 3;
 
   return (
-    <div className="h-full flex flex-col overflow-hidden gap-2.5">
+    <div className="h-full flex flex-col overflow-hidden gap-1.5 sm:gap-2 pb-[max(0.25rem,env(safe-area-inset-bottom))]">
       {/* Top Header */}
-      <div className="flex items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.08] pb-2.5 shrink-0">
+      <div className="min-h-[44px] [@media(max-height:580px)]:min-h-[38px] flex items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.08] pb-2 [@media(max-height:580px)]:pb-1.5 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <h2 className="text-base font-black text-neutral-900 dark:text-neutral-100 flex items-center gap-2 truncate">
+          <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-neutral-950 dark:text-neutral-50 flex items-center gap-2 truncate">
             <DollarSign className="w-4 h-4 text-[var(--ios-accent)] shrink-0" strokeWidth={1.75} />
             <span className="truncate">{ui.toolTabRates}</span>
           </h2>
@@ -837,7 +837,7 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
             disabled={isRatesRefreshing}
             title={ui.toolRefreshLive}
             aria-label={ui.toolRefreshLive}
-            className="relative w-9 h-9 rounded-full bg-[var(--ios-accent)]/12 hover:bg-[var(--ios-accent)]/20 text-[var(--ios-accent)] border border-[var(--ios-accent)]/20 flex items-center justify-center active:scale-95 transition-all cursor-pointer shrink-0"
+            className="relative w-8 h-8 rounded-full bg-[var(--ios-accent)]/12 hover:bg-[var(--ios-accent)]/20 text-[var(--ios-accent)] border border-[var(--ios-accent)]/20 flex items-center justify-center active:scale-95 transition-all cursor-pointer shrink-0"
           >
             {(isRatesRefreshing || isGlobalSyncing) && (
               <span
@@ -862,7 +862,7 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
           <button
             type="button"
             onClick={() => setRateCalcType('deposit')}
-            className={`min-h-[40px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-full text-xs sm:text-sm transition-all cursor-pointer min-w-0 ${
+            className={`min-h-[34px] [@media(max-height:580px)]:min-h-[30px] flex items-center justify-center gap-1.5 py-1 px-3 rounded-full text-xs sm:text-sm transition-all cursor-pointer min-w-0 ${
               rateCalcType === 'deposit'
                 ? 'bg-white text-neutral-950 dark:bg-[#3A3A3C] dark:text-white shadow-[0_1px_4px_rgba(0,0,0,0.08),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_4px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.12)] font-bold'
                 : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 font-semibold'
@@ -874,7 +874,7 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
           <button
             type="button"
             onClick={() => setRateCalcType('loan')}
-            className={`min-h-[40px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-full text-xs sm:text-sm transition-all cursor-pointer min-w-0 ${
+            className={`min-h-[34px] [@media(max-height:580px)]:min-h-[30px] flex items-center justify-center gap-1.5 py-1 px-3 rounded-full text-xs sm:text-sm transition-all cursor-pointer min-w-0 ${
               rateCalcType === 'loan'
                 ? 'bg-white text-neutral-950 dark:bg-[#3A3A3C] dark:text-white shadow-[0_1px_4px_rgba(0,0,0,0.08),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_4px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.12)] font-bold'
                 : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 font-semibold'
@@ -886,13 +886,13 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
         </div>
       </div>
 
-      {/* Main Scrollable Content (Responsive Dual-Column on Tablet/Desktop/Landscape + Safe Area Dock clearance) */}
-      <div className="flex-1 min-h-0 overflow-y-auto pb-[calc(env(safe-area-inset-bottom)+84px)] pe-0.5">
-        <div className="max-w-6xl mx-auto w-full space-y-3">
+      {/* Main Single-Viewport Content */}
+      <div className="flex-1 min-h-0 flex flex-col overflow-y-auto [@media(orientation:landscape)_and_(min-width:560px)]:overflow-hidden overscroll-contain pe-0.5">
+        <div className="max-w-6xl mx-auto w-full flex-1 min-h-0 flex flex-col justify-between gap-2 [@media(max-height:580px)]:gap-1.5">
           {rateCalcType === 'deposit' ? (
-            <div className="grid grid-cols-1 md:grid-cols-12 [@media(orientation:landscape)_and_(min-width:640px)]:grid-cols-12 gap-3.5 items-start">
+            <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12 [@media(orientation:landscape)_and_(min-width:560px)]:grid-cols-12 gap-2.5 sm:gap-3 [@media(max-height:580px)]:gap-2 items-stretch">
               {/* Left Column: Big-4 Benchmark + Principal + Term + 4-Tier Rollover + YYYY-MM-DD Date */}
-              <div className="md:col-span-5 [@media(orientation:landscape)_and_(min-width:640px)]:col-span-5 p-3.5 sm:p-4 rounded-2xl bg-white dark:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.08] space-y-3 shadow-2xs">
+              <div className="md:col-span-5 [@media(orientation:landscape)_and_(min-width:560px)]:col-span-5 [@media(orientation:landscape)_and_(min-width:560px)]:min-h-0 [@media(orientation:landscape)_and_(min-width:560px)]:overflow-y-auto overscroll-contain p-2.5 sm:p-3.5 [@media(max-height:580px)]:p-2.5 rounded-2xl bg-white dark:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.08] flex flex-col justify-between gap-2 [@media(max-height:580px)]:gap-1.5 shadow-2xs">
                 {/* Big-4 Rate Switcher */}
                 <div className="grid grid-cols-5 gap-1">
                   {(
@@ -924,7 +924,7 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
                             setDepositCustomRateInput(nextRate.toFixed(2));
                           }
                         }}
-                        className={`min-h-[38px] px-1 py-1.5 rounded-xl border text-[11px] whitespace-nowrap text-center truncate transition-all cursor-pointer ${
+                        className={`min-h-[32px] px-1 py-1 rounded-xl border text-[10.5px] sm:text-[11px] whitespace-nowrap text-center truncate transition-all cursor-pointer ${
                           isBankActive
                             ? 'bg-[var(--ios-accent)] text-white border-transparent font-bold shadow-[0_2px_8px_var(--ios-accent-ring)]'
                             : 'bg-[#F2F2F7] dark:bg-[#2C2C2E] text-neutral-700 dark:text-neutral-200 border-black/[0.06] dark:border-white/[0.08] hover:border-black/20 dark:hover:border-white/25 font-semibold'
@@ -937,16 +937,16 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
                 </div>
 
                 {/* Principal & Custom Rate */}
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   <div className="flex justify-between items-center text-xs font-bold">
                     <span className="text-neutral-700 dark:text-neutral-200">{ui.toolRatesDepositPrincipal}</span>
                       <span className="text-emerald-600 dark:text-emerald-400 font-mono tabular-nums font-black">
                         ¥{formatCny(depositAmount, depositAmount % 1 !== 0 ? 2 : 0)}
                       </span>
                     </div>
-                  <div className="grid grid-cols-12 gap-2 items-center">
+                  <div className="grid grid-cols-12 gap-1.5 items-center">
                     <div className="col-span-7 relative">
-                      <span className="absolute start-3 top-1/2 -translate-y-1/2 text-xs font-mono font-bold text-neutral-400">
+                      <span className="absolute start-2.5 top-1/2 -translate-y-1/2 text-xs font-mono font-bold text-neutral-400">
                         ¥
                       </span>
                       <input
@@ -958,11 +958,11 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
                         onKeyDown={handleEnterKeyBlur}
                         placeholder="0"
                         aria-label={ui.toolRatesDepositPrincipal}
-                        className="w-full min-h-[42px] ps-7 pe-2.5 py-2 rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E] border border-black/[0.06] dark:border-white/[0.08] text-base sm:text-sm font-bold font-mono tabular-nums focus:outline-none focus:border-emerald-500"
+                        className="w-full min-h-[36px] [@media(max-height:580px)]:min-h-[32px] ps-6 pe-2 py-1 rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E] border border-black/[0.06] dark:border-white/[0.08] text-sm font-bold font-mono tabular-nums focus:outline-none focus:border-emerald-500"
                       />
                     </div>
-                    <div className="col-span-5 flex items-center gap-1 min-h-[42px] bg-[#F2F2F7] dark:bg-[#2C2C2E] border border-black/[0.06] dark:border-white/[0.08] rounded-xl px-2.5 py-2 focus-within:border-emerald-500">
-                      <span className="text-[11px] font-bold text-neutral-500 dark:text-neutral-400 whitespace-nowrap shrink-0">
+                    <div className="col-span-5 flex items-center gap-1 min-h-[36px] [@media(max-height:580px)]:min-h-[32px] bg-[#F2F2F7] dark:bg-[#2C2C2E] border border-black/[0.06] dark:border-white/[0.08] rounded-xl px-2 py-1 focus-within:border-emerald-500">
+                      <span className="text-[10.5px] font-bold text-neutral-500 dark:text-neutral-400 whitespace-nowrap shrink-0">
                         {ratesPro.customRateLabel}
                       </span>
                       <input
@@ -973,21 +973,21 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
                         onBlur={handleDepositRateBlur}
                         onKeyDown={handleEnterKeyBlur}
                         aria-label={ratesPro.customRateLabel}
-                        className="w-full min-w-0 text-end font-mono font-black text-emerald-600 dark:text-emerald-400 text-base sm:text-sm bg-transparent focus:outline-none tabular-nums"
+                        className="w-full min-w-0 text-end font-mono font-black text-emerald-600 dark:text-emerald-400 text-sm bg-transparent focus:outline-none tabular-nums"
                       />
                     </div>
                   </div>
                 </div>
 
                 {/* Term Grid */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs font-bold text-neutral-500 dark:text-neutral-400">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-neutral-500 dark:text-neutral-400">
                     <span>{ui.toolRatesDepositTermRef}</span>
-                    <span className="text-[10.5px] font-mono tabular-nums text-neutral-400">
+                    <span className="text-[10px] font-mono tabular-nums text-neutral-400">
                       {activeBig4Entry ? activeBig4Entry.shortName : isChinese ? '工农建中均价' : 'Big-4 Avg'}
                     </span>
                   </div>
-                  <div className="grid grid-cols-4 gap-1.5">
+                  <div className="grid grid-cols-4 gap-1">
                     {(Object.keys(depositRateTable) as DepositTermKey[]).map((k) => (
                       <button
                         key={k}
@@ -1002,29 +1002,29 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
                           setDepositCustomRate(r);
                           setDepositCustomRateInput(r.toFixed(2));
                         }}
-                        className={`min-h-[46px] min-w-0 px-1.5 py-1.5 rounded-xl text-center border transition-all cursor-pointer ${
+                        className={`min-h-[38px] [@media(max-height:580px)]:min-h-[34px] min-w-0 px-1 py-1 rounded-xl text-center border transition-all cursor-pointer ${
                           depositTerm === k
                             ? 'bg-[var(--ios-accent)] text-white font-bold border-transparent shadow-[0_2px_8px_var(--ios-accent-ring)]'
                             : 'bg-[#F2F2F7] dark:bg-[#2C2C2E] text-neutral-700 dark:text-neutral-200 border-black/[0.06] dark:border-white/[0.08] hover:border-black/20 dark:hover:border-white/25'
                         }`}
                       >
-                        <div className="text-[10.5px] font-bold truncate">{depositRateTable[k].label}</div>
-                        <div className="text-xs font-mono tabular-nums font-black">{depositRateTable[k].rate}%</div>
+                        <div className="text-[10px] font-bold truncate">{depositRateTable[k].label}</div>
+                        <div className="text-[11px] font-mono tabular-nums font-black">{depositRateTable[k].rate}%</div>
                       </button>
                     ))}
                   </div>
                 </div>
 
-                {/* 4-Tier Wide Touch Rollover Capsules (Hidden progressively in Demand mode) */}
+                {/* 4-Tier Wide Touch Rollover Capsules */}
                 {depositTerm !== 'demand' && (
-                  <div className="space-y-1.5 pt-1 border-t border-black/[0.06] dark:border-white/[0.08]">
-                    <div className="flex items-center justify-between text-xs font-bold text-neutral-600 dark:text-neutral-300">
+                  <div className="space-y-1 pt-1 border-t border-black/[0.06] dark:border-white/[0.08]">
+                    <div className="flex items-center justify-between text-[11px] font-bold text-neutral-600 dark:text-neutral-300">
                       <span>{ratesPro.rolloverCyclesLabel}</span>
-                      <span className="text-[11px] font-mono tabular-nums text-[#34C759] dark:text-[#32D74B] font-bold">
+                      <span className="text-[10.5px] font-mono tabular-nums text-[#34C759] dark:text-[#32D74B] font-bold">
                         {`${depositCalculationResult.totalMonths} ${ratesPro.monthsUnit}`}
                       </span>
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                    <div className="grid grid-cols-4 gap-1">
                       {rolloverOptions.map((opt) => {
                         const active = depositRolloverCycles === opt.cycles && !isDepositRolloverDisabled;
                         const isLockedFirst = isDepositRolloverDisabled && opt.cycles === 1;
@@ -1034,7 +1034,7 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
                             type="button"
                             disabled={isDepositRolloverDisabled}
                             onClick={() => setDepositRolloverCycles(opt.cycles)}
-                            className={`min-h-[42px] px-2 py-1.5 rounded-xl border text-[11px] font-bold text-center transition-all min-w-0 truncate ${
+                            className={`min-h-[34px] [@media(max-height:580px)]:min-h-[30px] px-1 py-1 rounded-xl border text-[10px] sm:text-[10.5px] font-bold text-center transition-all min-w-0 truncate ${
                               isDepositRolloverDisabled
                                 ? isLockedFirst
                                   ? 'bg-black/[0.06] dark:bg-white/[0.12] text-neutral-800 dark:text-neutral-100 border-black/[0.10] dark:border-white/[0.18] cursor-not-allowed'
@@ -1050,7 +1050,7 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
                       })}
                     </div>
                     {depositTerm === 'cd3y' && (
-                      <div className="px-2.5 py-2 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] font-semibold text-amber-800 dark:text-amber-200">
+                      <div className="px-2 py-1 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[10.5px] font-semibold text-amber-800 dark:text-amber-200">
                         {isTw
                           ? '大額存單到期自動轉入活期帳戶，不支持約定自動轉存'
                           : isChinese
@@ -1061,20 +1061,15 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
                   </div>
                 )}
 
-                {/* Deposit Start Date & Optional Demand Closure Date (Strict 1970-2100 YYYY-MM-DD) */}
-                <div className="pt-1 border-t border-neutral-200/70 dark:border-white/10 space-y-2.5">
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <label
-                        htmlFor="rates-deposit-start-date"
-                        className="block text-xs font-bold text-neutral-700 dark:text-neutral-200"
-                      >
-                        {isChinese ? '起存日期' : 'Start Date'}
-                      </label>
-                      <span className="text-[11px] font-mono tabular-nums text-neutral-500 dark:text-neutral-400">
-                        {depositCalculationResult.startDateStr}
-                      </span>
-                    </div>
+                {/* Deposit Start Date */}
+                <div className="pt-1 border-t border-neutral-200/70 dark:border-white/10 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="rates-deposit-start-date"
+                      className="text-[11px] font-bold text-neutral-700 dark:text-neutral-200 shrink-0"
+                    >
+                      {isChinese ? '起存日期' : 'Start Date'}
+                    </label>
                     <input
                       id="rates-deposit-start-date"
                       type="date"
@@ -1082,23 +1077,21 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
                       max="2100-12-31"
                       value={depositCalculationResult.startDateStr}
                       onChange={(e) => setDepositStartDate(validateDateInputStr(e.target.value, getLocalTodayStr()))}
-                      className="min-h-[40px] px-2.5 py-1.5 rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E] border border-black/[0.06] dark:border-white/[0.08] text-base sm:text-xs font-mono tabular-nums font-bold text-neutral-900 dark:text-neutral-100 focus:outline-none focus:border-emerald-500"
+                      className="min-h-[34px] [@media(max-height:580px)]:min-h-[30px] px-2 py-1 rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E] border border-black/[0.06] dark:border-white/[0.08] text-xs font-mono tabular-nums font-bold text-neutral-900 dark:text-neutral-100 focus:outline-none focus:border-emerald-500"
                     />
                   </div>
 
                   {depositTerm === 'demand' && (
-                    <div className="flex items-center justify-between gap-3 pt-2 border-t border-neutral-200/60 dark:border-white/10">
-                      <div>
+                    <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-neutral-200/60 dark:border-white/10">
+                      <div className="min-w-0">
                         <label
                           htmlFor="rates-demand-end-date"
-                          className="block text-xs font-bold text-neutral-700 dark:text-neutral-200"
+                          className="block text-[11px] font-bold text-neutral-700 dark:text-neutral-200"
                         >
                           {isChinese ? '预计支取/销户日期' : 'Close Date'}
                         </label>
-                        <span className="text-[11px] font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
-                          {isChinese
-                            ? '按每季末20日积数结息(365天)'
-                            : 'Quarterly settle 20th (/365)'}
+                        <span className="text-[10px] font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                          {isChinese ? '季末20日结息(365天)' : 'Quarterly 20th (/365)'}
                         </span>
                       </div>
                       <input
@@ -1108,23 +1101,23 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
                         max="2100-12-31"
                         value={demandEndDate}
                         onChange={(e) => setDemandEndDate(validateDateInputStr(e.target.value, getLocalTodayStr()))}
-                        className="min-h-[40px] px-2.5 py-1.5 rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E] border border-black/[0.06] dark:border-white/[0.08] text-base sm:text-xs font-mono tabular-nums font-bold text-neutral-900 dark:text-neutral-100 focus:outline-none focus:border-emerald-500"
+                        className="min-h-[34px] [@media(max-height:580px)]:min-h-[30px] px-2 py-1 rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E] border border-black/[0.06] dark:border-white/[0.08] text-xs font-mono tabular-nums font-bold text-neutral-900 dark:text-neutral-100 focus:outline-none focus:border-emerald-500"
                       />
                     </div>
                   )}
                 </div>
               </div>
 
-              {/* Right Column: Sticky Deposit Yield Breakdown, Early/Overdue Sim & Calendar Integration */}
-              <div className="md:col-span-7 [@media(orientation:landscape)_and_(min-width:640px)]:col-span-7 md:sticky md:top-4 [@media(orientation:landscape)_and_(min-width:640px)]:sticky [@media(orientation:landscape)_and_(min-width:640px)]:top-4 p-3.5 sm:p-4 rounded-2xl bg-white dark:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.08] flex flex-col justify-between gap-3 shadow-2xs">
-                <div className="text-center space-y-1 py-1">
-                  <div className="text-xs font-bold text-neutral-600 dark:text-neutral-300">
+              {/* Right Column: Deposit Yield Breakdown, Early/Overdue Sim & Calendar Integration */}
+              <div className="md:col-span-7 [@media(orientation:landscape)_and_(min-width:560px)]:col-span-7 [@media(orientation:landscape)_and_(min-width:560px)]:min-h-0 [@media(orientation:landscape)_and_(min-width:560px)]:overflow-y-auto overscroll-contain p-2.5 sm:p-3.5 [@media(max-height:580px)]:p-2.5 rounded-2xl bg-white dark:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.08] flex flex-col justify-between gap-2 [@media(max-height:580px)]:gap-1.5 shadow-2xs">
+                <div className="text-center space-y-0.5">
+                  <div className="text-[11px] font-bold text-neutral-600 dark:text-neutral-300">
                     {ui.toolRatesDepositTotalInterest}
                   </div>
-                  <div className="text-3xl sm:text-4xl font-black font-mono tabular-nums text-[#34C759] dark:text-[#32D74B] tracking-tight">
+                  <div className="text-2xl sm:text-3xl [@media(max-height:580px)]:text-xl font-black font-mono tabular-nums text-[#34C759] dark:text-[#32D74B] tracking-tight">
                     ¥{formatCny(depositCalculationResult.interest)}
                   </div>
-                  <div className="text-xs text-neutral-600 dark:text-neutral-300 font-mono tabular-nums">
+                  <div className="text-[11px] text-neutral-600 dark:text-neutral-300 font-mono tabular-nums">
                     {depositCalculationResult.actualTotalDays}{' '}
                     {isChinese ? '天存期' : 'days'} · {ui.toolRatesDepositDailyEst.replace('{amount}', depositCalculationResult.dailyInterest)} · {isChinese ? '365天自然年' : '365d'}
                   </div>
@@ -1179,28 +1172,28 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
                 })()}
 
                 {/* Standardized YYYY-MM-DD Dates & Annualized Yield */}
-                <div className="grid grid-cols-3 gap-2 text-center">
-                  <div className="p-2.5 rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E] min-w-0">
-                    <div className="text-[10.5px] text-neutral-500 dark:text-neutral-400 font-bold truncate">
+                <div className="grid grid-cols-3 gap-1.5 text-center">
+                  <div className="p-1.5 sm:p-2 rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E] min-w-0">
+                    <div className="text-[10px] text-neutral-500 dark:text-neutral-400 font-bold truncate">
                       {isChinese ? '起存日期' : 'Start Date'}
                     </div>
-                    <div className="text-xs font-black font-mono tabular-nums text-neutral-800 dark:text-neutral-100 truncate mt-0.5">
+                    <div className="text-[11px] sm:text-xs font-black font-mono tabular-nums text-neutral-800 dark:text-neutral-100 truncate mt-0.5">
                       {depositCalculationResult.startDateStr}
                     </div>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E] min-w-0">
-                    <div className="text-[10.5px] text-neutral-500 dark:text-neutral-400 font-bold truncate">
+                  <div className="p-1.5 sm:p-2 rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E] min-w-0">
+                    <div className="text-[10px] text-neutral-500 dark:text-neutral-400 font-bold truncate">
                       {depositTerm === 'demand' ? (isChinese ? '销户支取日' : 'Close Date') : ratesPro.maturityDateLabel}
                     </div>
-                    <div className="text-xs font-black font-mono tabular-nums text-neutral-900 dark:text-white truncate mt-0.5">
+                    <div className="text-[11px] sm:text-xs font-black font-mono tabular-nums text-neutral-900 dark:text-white truncate mt-0.5">
                       {depositCalculationResult.maturityDateStr}
                     </div>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E] min-w-0">
-                    <div className="text-[10.5px] text-neutral-500 dark:text-neutral-400 font-bold truncate">
+                  <div className="p-1.5 sm:p-2 rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E] min-w-0">
+                    <div className="text-[10px] text-neutral-500 dark:text-neutral-400 font-bold truncate">
                       {ratesPro.annualYieldLabel}
                     </div>
-                    <div className="text-xs font-black font-mono tabular-nums text-[#34C759] dark:text-[#32D74B] truncate mt-0.5">
+                    <div className="text-[11px] sm:text-xs font-black font-mono tabular-nums text-[#34C759] dark:text-[#32D74B] truncate mt-0.5">
                       {cleanNegZero(depositCalculationResult.annualizedYieldPct).toFixed(2)}%
                     </div>
                   </div>
@@ -1216,7 +1209,7 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
                       type="button"
                       onClick={() => setIsWithdrawalSimOpen((prev) => !prev)}
                       aria-expanded={isWithdrawalSimOpen}
-                      className="w-full min-h-[44px] px-3 py-2 flex items-center justify-between gap-2 text-start cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors"
+                      className="w-full min-h-[36px] px-3 py-1.5 flex items-center justify-between gap-2 text-start cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors"
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
                         <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--ios-accent)] shrink-0" strokeWidth={1.75} />
@@ -1569,7 +1562,7 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
                           setDepositCustomRate(cmp.rate);
                           setDepositCustomRateInput(cmp.rate.toFixed(2));
                         }}
-                        className={`min-h-[50px] min-w-[64px] flex-1 shrink-0 snap-start p-1.5 rounded-xl text-center border transition-all cursor-pointer ${
+                        className={`min-h-[42px] min-w-[60px] flex-1 shrink-0 snap-start p-1 rounded-xl text-center border transition-all cursor-pointer ${
                           isCurrent
                             ? 'bg-[var(--ios-accent)] text-white border-transparent shadow-[0_2px_8px_var(--ios-accent-ring)]'
                             : 'bg-[#F2F2F7] dark:bg-[#2C2C2E] text-neutral-700 dark:text-neutral-200 border-black/[0.06] dark:border-white/[0.08] hover:border-black/20 dark:hover:border-white/25'
@@ -1595,14 +1588,14 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
                 </div>
 
                 {/* Maturity Total & Idempotent Closed-Loop Calendar Action */}
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 p-3 rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E] border border-black/[0.06] dark:border-white/[0.08]">
-                  <div className="font-mono tabular-nums font-black text-sm sm:text-base text-neutral-900 dark:text-neutral-100 truncate">
+                <div className="flex flex-row items-center justify-between gap-2 p-2 sm:p-2.5 rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E] border border-black/[0.06] dark:border-white/[0.08]">
+                  <div className="font-mono tabular-nums font-black text-xs sm:text-sm text-neutral-900 dark:text-neutral-100 truncate min-w-0">
                     {ui.toolRatesDepositTotalMaturity.replace('{amount}', formatCny(depositCalculationResult.total))}
                   </div>
                   <button
                     type="button"
                     onClick={() => void handleAddDepositMaturityToCalendar()}
-                    className={`min-h-[44px] px-4 py-2 rounded-xl text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap active:scale-[0.98] transition-all ${
+                    className={`min-h-[36px] px-3 py-1.5 rounded-xl text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap active:scale-[0.98] transition-all ${
                       isCalendarAdded
                         ? 'bg-[#34C759] hover:opacity-90'
                         : 'bg-[var(--ios-accent)] hover:opacity-90'
@@ -1610,12 +1603,12 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
                   >
                     {isCalendarAdded ? (
                       <>
-                        <Check className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                        <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
                         <span>✓ 已加入日历</span>
                       </>
                     ) : (
                       <>
-                        <CalendarPlus className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                        <CalendarPlus className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
                         <span>{ratesPro.addMaturityReminder}</span>
                       </>
                     )}
@@ -1625,9 +1618,9 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
             </div>
           ) : (
             /* ================= LOAN MODE ================= */
-            <div className="grid grid-cols-1 md:grid-cols-12 [@media(orientation:landscape)_and_(min-width:640px)]:grid-cols-12 gap-3.5 items-start">
+            <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12 [@media(orientation:landscape)_and_(min-width:560px)]:grid-cols-12 gap-2.5 sm:gap-3 [@media(max-height:580px)]:gap-2 items-stretch">
               {/* Left Column: Portfolio, Inputs, LPR Anchors, Repayment Method */}
-              <div className="md:col-span-5 [@media(orientation:landscape)_and_(min-width:640px)]:col-span-5 p-3.5 sm:p-4 rounded-2xl bg-white dark:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.08] space-y-3 shadow-2xs">
+              <div className="md:col-span-5 [@media(orientation:landscape)_and_(min-width:560px)]:col-span-5 [@media(orientation:landscape)_and_(min-width:560px)]:min-h-0 [@media(orientation:landscape)_and_(min-width:560px)]:overflow-y-auto overscroll-contain p-2.5 sm:p-3.5 [@media(max-height:580px)]:p-2.5 rounded-2xl bg-white dark:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.08] flex flex-col justify-between gap-2 [@media(max-height:580px)]:gap-1.5 shadow-2xs">
                 {/* 3-Column Portfolio Switcher */}
                 <div className="grid grid-cols-3 gap-1 p-1 rounded-full bg-[#E5E5EA]/75 dark:bg-[#2C2C2E] border border-black/[0.06] dark:border-white/[0.08]">
                   {[
@@ -1639,7 +1632,7 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
                       key={pt.id}
                       type="button"
                       onClick={() => setLoanPortfolioType(pt.id)}
-                      className={`min-h-[36px] flex items-center justify-center py-1.5 px-2 rounded-full text-xs transition-all cursor-pointer min-w-0 ${
+                      className={`min-h-[32px] [@media(max-height:580px)]:min-h-[28px] flex items-center justify-center py-1 px-2 rounded-full text-xs transition-all cursor-pointer min-w-0 ${
                         loanPortfolioType === pt.id
                           ? 'bg-white text-neutral-950 dark:bg-[#3A3A3C] dark:text-white shadow-[0_1px_4px_rgba(0,0,0,0.08),0_0_0_0.5px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_4px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.12)] font-bold'
                           : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 font-semibold'
@@ -1886,8 +1879,8 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
                 </div>
               </div>
 
-              {/* Right Column: Sticky Actuarial Summary, Two-Stage / Interest-First Breakdown, P&I Bar, 4 Actions */}
-              <div className="md:col-span-7 [@media(orientation:landscape)_and_(min-width:640px)]:col-span-7 md:sticky md:top-4 [@media(orientation:landscape)_and_(min-width:640px)]:sticky [@media(orientation:landscape)_and_(min-width:640px)]:top-4 p-3.5 sm:p-4 rounded-2xl bg-white dark:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.08] space-y-3 shadow-2xs">
+              {/* Right Column: Actuarial Summary, Two-Stage / Interest-First Breakdown, P&I Bar, 4 Actions */}
+              <div className="md:col-span-7 [@media(orientation:landscape)_and_(min-width:560px)]:col-span-7 [@media(orientation:landscape)_and_(min-width:560px)]:min-h-0 [@media(orientation:landscape)_and_(min-width:560px)]:overflow-y-auto overscroll-contain p-2.5 sm:p-3.5 [@media(max-height:580px)]:p-2.5 rounded-2xl bg-white dark:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.08] flex flex-col justify-between gap-2 [@media(max-height:580px)]:gap-1.5 shadow-2xs">
                 {/* Summary KPI Display */}
                 {loanMethod === 'interest_first' ? (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
@@ -2080,12 +2073,12 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
                   </div>
                 </div>
 
-                {/* 4 Action Buttons (44px+ ergonomic touch targets) */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full">
+                {/* 4 Action Buttons */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 [@media(max-height:580px)]:grid-cols-4 gap-1.5 w-full">
                   <button
                     type="button"
                     onClick={() => setIsPrepayOpen(true)}
-                    className="min-h-[44px] px-2.5 py-2 rounded-xl border border-black/[0.06] dark:border-white/[0.08] bg-[#F2F2F7] dark:bg-[#2C2C2E] text-neutral-900 dark:text-neutral-100 hover:border-black/20 dark:hover:border-white/25 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer min-w-0 active:scale-[0.98] transition-all"
+                    className="min-h-[38px] [@media(max-height:580px)]:min-h-[34px] px-2 py-1.5 rounded-xl border border-black/[0.06] dark:border-white/[0.08] bg-[#F2F2F7] dark:bg-[#2C2C2E] text-neutral-900 dark:text-neutral-100 hover:border-black/20 dark:hover:border-white/25 text-xs font-bold flex items-center justify-center gap-1 cursor-pointer min-w-0 active:scale-[0.98] transition-all"
                   >
                     <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--ios-accent)] shrink-0" strokeWidth={1.75} />
                     <span className="truncate">{ratesPro.prepayTitle}</span>
@@ -2093,7 +2086,7 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsScheduleOpen(true)}
-                    className="min-h-[44px] px-2.5 py-2 rounded-xl border border-black/[0.06] dark:border-white/[0.08] bg-[#F2F2F7] dark:bg-[#2C2C2E] text-neutral-900 dark:text-neutral-100 hover:border-black/20 dark:hover:border-white/25 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer min-w-0 active:scale-[0.98] transition-all"
+                    className="min-h-[38px] [@media(max-height:580px)]:min-h-[34px] px-2 py-1.5 rounded-xl border border-black/[0.06] dark:border-white/[0.08] bg-[#F2F2F7] dark:bg-[#2C2C2E] text-neutral-900 dark:text-neutral-100 hover:border-black/20 dark:hover:border-white/25 text-xs font-bold flex items-center justify-center gap-1 cursor-pointer min-w-0 active:scale-[0.98] transition-all"
                   >
                     <FileText className="w-3.5 h-3.5 text-[var(--ios-accent)] shrink-0" strokeWidth={1.75} />
                     <span className="truncate">{ratesPro.scheduleTitle}</span>
@@ -2101,7 +2094,7 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
                   <button
                     type="button"
                     onClick={handleExportLoanCsv}
-                    className="min-h-[44px] px-2.5 py-2 rounded-xl border border-black/[0.06] dark:border-white/[0.08] bg-[#F2F2F7] dark:bg-[#2C2C2E] text-neutral-900 dark:text-neutral-100 hover:border-black/20 dark:hover:border-white/25 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer min-w-0 active:scale-[0.98] transition-all"
+                    className="min-h-[38px] [@media(max-height:580px)]:min-h-[34px] px-2 py-1.5 rounded-xl border border-black/[0.06] dark:border-white/[0.08] bg-[#F2F2F7] dark:bg-[#2C2C2E] text-neutral-900 dark:text-neutral-100 hover:border-black/20 dark:hover:border-white/25 text-xs font-bold flex items-center justify-center gap-1 cursor-pointer min-w-0 active:scale-[0.98] transition-all"
                   >
                     <Download className="w-3.5 h-3.5 text-[var(--ios-accent)] shrink-0" strokeWidth={1.75} />
                     <span className="truncate">{ratesPro.exportCsvBtn}</span>
@@ -2109,7 +2102,7 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsLoanCalendarOpen(true)}
-                    className="min-h-[44px] px-2.5 py-2 rounded-xl bg-[var(--ios-accent)] hover:opacity-90 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer min-w-0 active:scale-[0.98] transition-all"
+                    className="min-h-[38px] [@media(max-height:580px)]:min-h-[34px] px-2 py-1.5 rounded-xl bg-[var(--ios-accent)] hover:opacity-90 text-white text-xs font-bold flex items-center justify-center gap-1 cursor-pointer min-w-0 active:scale-[0.98] transition-all"
                   >
                     <CalendarPlus className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
                     <span className="truncate">{ratesPro.addPaymentReminder}</span>
@@ -2120,7 +2113,7 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
           )}
 
           {/* Authoritative Footer */}
-          <div className="text-[11px] text-neutral-400 flex flex-wrap items-center justify-between gap-2 px-1">
+          <div className="shrink-0 text-[10px] text-neutral-400 flex items-center justify-between gap-2 px-1">
             <span className="truncate">
               数据源：全国银行间同业拆借中心 (CFETS)
             </span>
@@ -2155,7 +2148,7 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
               />
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto p-4 pb-8 space-y-3.5">
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 pb-[max(1.5rem,calc(env(safe-area-inset-bottom)+1rem))] space-y-3.5">
               {/* Prepay Parameters */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <div className="flex items-center justify-between gap-2 bg-[#F2F2F7] dark:bg-[#2C2C2E] px-3 py-2.5 rounded-xl border border-black/[0.06] dark:border-white/[0.08]">
@@ -2380,7 +2373,7 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
               </div>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto p-3.5 pb-8 space-y-2">
+            <div className="flex-1 min-h-0 overflow-y-auto p-3.5 pb-[max(1.5rem,calc(env(safe-area-inset-bottom)+1rem))] space-y-2">
               {loanSummary.yearlySchedule.map((yrRow) => {
                 const isExpanded = expandedScheduleYears.has(yrRow.year);
                 const monthRows = loanSummary.monthlySchedule.slice((yrRow.year - 1) * 12, yrRow.year * 12);
@@ -2493,7 +2486,7 @@ export const RatesPanel: React.FC<RatesPanelProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white/95 dark:bg-[#1C1C1E]/95 backdrop-blur-2xl backdrop-saturate-180 border border-black/[0.08] dark:border-white/[0.12] shadow-2xl p-4 pb-8 space-y-3"
+            className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white/95 dark:bg-[#1C1C1E]/95 backdrop-blur-2xl backdrop-saturate-180 border border-black/[0.08] dark:border-white/[0.12] shadow-2xl p-4 pb-[max(1.5rem,calc(env(safe-area-inset-bottom)+1rem))] space-y-3"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">

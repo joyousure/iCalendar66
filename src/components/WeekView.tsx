@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { CalendarEvent, EventCategory, AppSettings } from '../types/calendar';
 import {
   toDateString,
@@ -34,6 +34,19 @@ export const WeekView: React.FC<WeekViewProps> = ({
   onDateClick,
 }) => {
   const isChinese = isChineseLocale(settings.language);
+
+  const [, setLiveRevision] = useState(0);
+  useEffect(() => {
+    const bump = () => setLiveRevision((v) => v + 1);
+    window.addEventListener('weather-updated', bump);
+    window.addEventListener('holiday-cn-updated', bump);
+    window.addEventListener('app-live-sync', bump);
+    return () => {
+      window.removeEventListener('weather-updated', bump);
+      window.removeEventListener('holiday-cn-updated', bump);
+      window.removeEventListener('app-live-sync', bump);
+    };
+  }, []);
 
   // Generate 7 days of the week containing currentDate
   const currDay = currentDate.getDay();

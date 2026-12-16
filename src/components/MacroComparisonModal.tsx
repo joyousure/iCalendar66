@@ -729,7 +729,7 @@ export const MacroComparisonModal: React.FC<MacroComparisonModalProps> = ({
 
   const modalContent = (
     <div
-      className={`fixed inset-0 ${zIndexClass || 'z-[60]'} flex items-center justify-center overflow-y-auto px-2.5 sm:px-5 pt-[max(1.15rem,calc(env(safe-area-inset-top)+0.6rem))] pb-[max(1.15rem,calc(env(safe-area-inset-bottom)+0.6rem))] sm:pt-[max(1.5rem,calc(env(safe-area-inset-top)+0.75rem))] sm:pb-[max(1.5rem,calc(env(safe-area-inset-bottom)+0.75rem))] [@media(max-height:560px)]:py-2.5 [@media(max-height:560px)]:px-3 bg-black/60 backdrop-blur-md select-none animate-modal-backdrop`}
+      className={`fixed inset-0 ${zIndexClass || 'z-[60]'} flex items-center justify-center overflow-y-auto px-2.5 sm:px-5 pt-[max(1.15rem,calc(env(safe-area-inset-top)+0.6rem))] pb-[max(1.25rem,calc(env(safe-area-inset-bottom)+0.75rem))] sm:pt-[max(1.5rem,calc(env(safe-area-inset-top)+0.75rem))] sm:pb-[max(1.5rem,calc(env(safe-area-inset-bottom)+0.75rem))] [@media(max-height:560px)]:pt-[max(0.625rem,calc(env(safe-area-inset-top)+0.25rem))] [@media(max-height:560px)]:pb-[max(0.875rem,calc(env(safe-area-inset-bottom)+0.5rem))] [@media(max-height:560px)]:px-3 bg-black/60 backdrop-blur-md select-none animate-modal-backdrop`}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -739,7 +739,7 @@ export const MacroComparisonModal: React.FC<MacroComparisonModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="econ-modal-cq my-auto w-full max-w-2xl lg:max-w-4xl xl:max-w-5xl [@media(max-height:560px)]:max-w-5xl max-h-[calc(100dvh-2.4rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] sm:max-h-[min(860px,calc(100dvh-3.2rem-env(safe-area-inset-top)-env(safe-area-inset-bottom)))] [@media(max-height:560px)]:max-h-[calc(100dvh-1.3rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] flex flex-col overflow-hidden rounded-2xl bg-[#F2F2F7]/95 dark:bg-[#1C1C1E]/95 [.amoled-mode_&]:bg-black backdrop-blur-2xl backdrop-saturate-180 border border-black/[0.06] dark:border-white/[0.08] shadow-2xl p-2.5 sm:p-3.5 lg:p-4 [@media(max-height:560px)]:p-2 gap-1.5 sm:gap-2 [@media(max-height:560px)]:gap-1.5 animate-modal-sheet"
+        className="econ-modal-cq my-auto w-full max-w-2xl lg:max-w-4xl xl:max-w-5xl [@media(max-height:560px)]:max-w-5xl max-h-[calc(100dvh-2.4rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] sm:max-h-[min(860px,calc(100dvh-3.2rem-env(safe-area-inset-top)-env(safe-area-inset-bottom)))] [@media(max-height:560px)]:max-h-[calc(100dvh-1.3rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] flex flex-col overflow-hidden rounded-2xl bg-[#F2F2F7]/95 dark:bg-[#1C1C1E]/95 [.amoled-mode_&]:bg-black backdrop-blur-2xl backdrop-saturate-180 border border-black/[0.06] dark:border-white/[0.08] shadow-2xl p-2.5 sm:p-3.5 lg:p-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] [@media(max-height:560px)]:p-2 [@media(max-height:560px)]:pb-[max(0.65rem,env(safe-area-inset-bottom))] gap-1.5 sm:gap-2 [@media(max-height:560px)]:gap-1.5 animate-modal-sheet"
       >
         {/* Modal Header */}
         <div className="shrink-0 flex items-start justify-between gap-2 pb-1 border-b border-black/[0.06] dark:border-white/[0.08]">
@@ -804,7 +804,7 @@ export const MacroComparisonModal: React.FC<MacroComparisonModalProps> = ({
         </div>
 
         {/* Comparison Chart Card */}
-        <div className="econ-compare-panel flex-1 min-h-0 rounded-2xl bg-white dark:bg-[#2C2C2E] [.amoled-mode_&]:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.08] p-2 sm:p-3 lg:p-3.5 [@media(max-height:560px)]:p-2 flex flex-col justify-between gap-1.5 sm:gap-2 [@media(max-height:560px)]:grid [@media(max-height:560px)]:grid-cols-12 [@media(max-height:560px)]:gap-2.5 overflow-y-auto overscroll-contain">
+        <div className="econ-compare-panel flex-1 min-h-0 rounded-2xl bg-white dark:bg-[#2C2C2E] [.amoled-mode_&]:bg-[#1C1C1E] border border-black/[0.06] dark:border-white/[0.08] p-2 sm:p-3 lg:p-3.5 pb-[max(1rem,calc(env(safe-area-inset-bottom)+0.5rem))] [@media(max-height:560px)]:p-2 [@media(max-height:560px)]:pb-[max(0.85rem,env(safe-area-inset-bottom))] flex flex-col justify-between gap-1.5 sm:gap-2 [@media(max-height:560px)]:grid [@media(max-height:560px)]:grid-cols-12 [@media(max-height:560px)]:gap-2.5 overflow-y-auto overscroll-contain">
           <div className="econ-compare-kpis shrink-0 [@media(max-height:560px)]:col-span-4 [@media(max-height:560px)]:flex [@media(max-height:560px)]:flex-col [@media(max-height:560px)]:justify-between [@media(max-height:560px)]:gap-1.5 [@media(max-height:560px)]:order-2 [@media(max-height:560px)]:border-s [@media(max-height:560px)]:border-neutral-200/80 dark:[@media(max-height:560px)]:border-neutral-700/70 [@media(max-height:560px)]:ps-2.5">
           {/* Top KPI Strip */}
           {isTsfSectors ? (
@@ -961,7 +961,7 @@ export const MacroComparisonModal: React.FC<MacroComparisonModalProps> = ({
             </div>
           )}
           {!isPmi && (
-            <div className="hidden [@media(max-height:560px)]:block text-[10px] text-neutral-600 dark:text-neutral-300 leading-snug line-clamp-3">
+            <div className="hidden [@media(max-height:560px)]:block pb-[max(0.5rem,env(safe-area-inset-bottom))] text-[10px] text-neutral-600 dark:text-neutral-300 leading-snug line-clamp-3">
               {isTsfSectors
                 ? copy.tsfNote
                 : isBondCompare
@@ -1516,12 +1516,17 @@ export const MacroComparisonModal: React.FC<MacroComparisonModalProps> = ({
 
           {/* Explanation Footer (portrait/desktop; landscape displays it in side rail above) */}
           {!isPmi && !isTsfSectors && (
-            <div className="shrink-0 [@media(max-height:560px)]:hidden pt-1.5 border-t border-neutral-200/80 dark:border-neutral-800 [.amoled-mode_&]:border-white/10 text-[10px] sm:text-[11px] text-neutral-600 dark:text-neutral-300 leading-snug line-clamp-2 sm:line-clamp-3">
+            <div className="shrink-0 [@media(max-height:560px)]:hidden pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] border-t border-neutral-200/80 dark:border-neutral-800 [.amoled-mode_&]:border-white/10 text-[10px] sm:text-[11px] text-neutral-600 dark:text-neutral-300 leading-snug line-clamp-2 sm:line-clamp-3">
               {isBondCompare
                 ? copy.bondNote
                 : isIndRetail
                 ? copy.indRetailNote
                 : copy.ppiCpiNote}
+            </div>
+          )}
+          {isTsfSectors && (
+            <div className="shrink-0 [@media(max-height:560px)]:hidden pt-1 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-[10px] text-neutral-500 dark:text-neutral-400 leading-snug">
+              {copy.tsfNote}
             </div>
           )}
           </div>

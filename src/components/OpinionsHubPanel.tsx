@@ -48,7 +48,8 @@ import {
   OpinionFullTextEntry,
 } from '../utils/offlineDb';
 import { saveFileToDevice, pickFileFromDevice } from '../utils/fileTransfer';
-import { CircleBackButton } from './IosNavChrome';
+import { CircleCloseButton } from './IosNavChrome';
+import { BACK_PRIORITY, useSystemBackLayer } from '../utils/systemBack';
 
 interface OpinionsHubPanelProps {
   closeButton: React.ReactNode;
@@ -670,25 +671,15 @@ export const OpinionsHubPanel: React.FC<OpinionsHubPanelProps> = ({
     setShowBackToTop(false);
   }, [activeArticle?.id, stopTts]);
 
-  // Keyboard reading navigation (Esc exits Zen mode / popover; [ / ] steps prev/next article)
+  // Keyboard reading navigation ([ / ] steps prev/next article; Esc handled via unified useSystemBackLayer)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       const isInputFocused =
         target?.tagName === 'INPUT' ||
         target?.tagName === 'TEXTAREA' ||
         target?.isContentEditable;
-      if (e.key === 'Escape') {
-        if (showTypographyPopover) {
-          setShowTypographyPopover(false);
-          return;
-        }
-        if (isZenReading) {
-          setIsZenReading(false);
-          setIsCatalogCollapsed(false);
-          return;
-        }
-      }
       if (isInputFocused || filteredArticles.length === 0) return;
       if (e.key === '[' && activeArticleIndex > 0) {
         handleSelectArticle(filteredArticles[activeArticleIndex - 1]);
@@ -702,13 +693,7 @@ export const OpinionsHubPanel: React.FC<OpinionsHubPanelProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    isZenReading,
-    showTypographyPopover,
-    filteredArticles,
-    activeArticleIndex,
-    handleSelectArticle,
-  ]);
+  }, [filteredArticles, activeArticleIndex, handleSelectArticle]);
 
   const handleToggleBookmark = useCallback((id: string) => {
     setBookmarkedIds((prev) =>
@@ -962,6 +947,37 @@ export const OpinionsHubPanel: React.FC<OpinionsHubPanelProps> = ({
     };
   }, [isMobileFullscreenReader, onMobileReaderOpenChange]);
 
+  useSystemBackLayer(
+    isMobileFullscreenReader && !isZenReading && !showTypographyPopover && !showChannelBoard,
+    handleExitMobileReader,
+    BACK_PRIORITY.SUB_VIEW + 10,
+    'opinions-mobile-reader'
+  );
+
+  useSystemBackLayer(
+    isZenReading && !showTypographyPopover,
+    () => {
+      setIsZenReading(false);
+      setIsCatalogCollapsed(false);
+    },
+    BACK_PRIORITY.SUB_VIEW + 15,
+    'opinions-zen-reader'
+  );
+
+  useSystemBackLayer(
+    showChannelBoard && !isZenReading,
+    () => setShowChannelBoard(false),
+    BACK_PRIORITY.MODAL,
+    'opinions-channel-board'
+  );
+
+  useSystemBackLayer(
+    showTypographyPopover,
+    () => setShowTypographyPopover(false),
+    BACK_PRIORITY.MENU_POPOVER + 20,
+    'opinions-typography'
+  );
+
   const stepMobileFontSize = (delta: -1 | 1) => {
     const mobileSizes: ReaderFontSize[] = [16, 18, 20];
     setReaderPrefs((p) => {
@@ -1144,9 +1160,9 @@ export const OpinionsHubPanel: React.FC<OpinionsHubPanelProps> = ({
     <div className="h-full flex flex-col overflow-hidden select-text">
       {/* 1. Editorial Masthead Header (Single Clean Row, Hidden in Zen Reading Mode) */}
       {!isZenReading && (
-        <header className="flex items-center justify-between gap-3 border-b border-stone-200/85 dark:border-white/10 pb-2.5 shrink-0">
-          <div className="flex items-baseline gap-3 min-w-0">
-            <h2 className="text-lg sm:text-xl font-serif font-bold tracking-tight text-stone-950 dark:text-stone-50 flex items-center gap-2 whitespace-nowrap shrink-0">
+        <header className="min-h-[44px] flex items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.08] pb-2 shrink-0">
+          <div className="flex items-baseline gap-2.5 min-w-0">
+            <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-neutral-950 dark:text-neutral-50 flex items-center gap-2 whitespace-nowrap shrink-0">
               <Newspaper className="w-4 h-4 text-[#991B1B] dark:text-[#FCA5A5] shrink-0" />
               <span>观点荟萃</span>
             </h2>
@@ -1643,20 +1659,13 @@ export const OpinionsHubPanel: React.FC<OpinionsHubPanelProps> = ({
               <>
                 {/* Sticky Compact Reader Action & Typography Bar */}
                 <div
-                  className={`px-3 sm:px-6 py-2 border-b border-black/[0.06] dark:border-white/10 flex items-center justify-between gap-2 shrink-0 bg-white/80 dark:bg-[#1C1C1E]/80 backdrop-blur-2xl backdrop-saturate-180 ${
-                    isMobileFullscreenReader ? 'pt-[calc(0.5rem+var(--safe-top,env(safe-area-inset-top)))]' : ''
+                  className={`px-3 sm:px-6 py-2 min-h-[44px] border-b border-black/[0.06] dark:border-white/10 flex items-center justify-between gap-2 shrink-0 bg-white/80 dark:bg-[#1C1C1E]/80 backdrop-blur-2xl backdrop-saturate-180 ${
+                    isMobileFullscreenReader
+                      ? 'pt-[max(0.5rem,var(--safe-top,env(safe-area-inset-top)))]'
+                      : ''
                   }`}
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    {/* Mobile Fullscreen Back to Directory */}
-                    {isMobileFullscreenReader && (
-                      <CircleBackButton
-                        dataBack
-                        ariaLabel="返回目录"
-                        onClick={handleExitMobileReader}
-                      />
-                    )}
-
                     {/* Split/Desktop Catalog Collapse Toggle */}
                     {isSplitLayout && !isZenReading && (
                       <button
@@ -1676,7 +1685,7 @@ export const OpinionsHubPanel: React.FC<OpinionsHubPanelProps> = ({
                       </button>
                     )}
 
-                    <span className="text-xs text-stone-500 dark:text-stone-400 truncate tabular-nums">
+                    <span className="text-xs font-medium text-stone-600 dark:text-stone-300 truncate tabular-nums">
                       {activeSourceMeta?.publisher || activeArticle.sourceName} · {activeArticle.issueLabel}
                       {readProgressPct > 0 ? ` · 已读 ${readProgressPct}%` : ''}
                     </span>
@@ -1799,7 +1808,15 @@ export const OpinionsHubPanel: React.FC<OpinionsHubPanelProps> = ({
                       </button>
                     )}
 
-                    {isZenReading && closeButton}
+                    {isMobileFullscreenReader && (
+                      <CircleCloseButton
+                        onClick={handleExitMobileReader}
+                        ariaLabel="关闭"
+                        dataBack={!showTypographyPopover && !isZenReading}
+                      />
+                    )}
+
+                    {isZenReading && !isMobileFullscreenReader && closeButton}
 
                     {/* Typography Settings Popover */}
                     {showTypographyPopover && (

@@ -263,7 +263,6 @@ export const CountdownView: React.FC<CountdownViewProps> = ({
   const todayYmd = getLocalTodayYmd();
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-  const [isHeaderCollapsed, setIsHeaderCollapsed] = useState(false);
 
   const [filterCat, setFilterCat] = useState<CategoryFilter>('all');
   const [sortMode, setSortMode] = useState<SortMode>('soonest');
@@ -311,10 +310,6 @@ export const CountdownView: React.FC<CountdownViewProps> = ({
     };
   }, []);
 
-  const handleScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
-    const top = e.currentTarget.scrollTop;
-    setIsHeaderCollapsed(top > 40);
-  }, []);
 
   const closeDetailSheet = useCallback(() => {
     blurActiveElement();
@@ -836,28 +831,24 @@ export const CountdownView: React.FC<CountdownViewProps> = ({
         </div>
       )}
 
-      {/* iOS Collapsing Sticky Top Nav Bar */}
-      <header
-        className={`sticky top-0 z-20 shrink-0 transition-all duration-200 ${
-          isHeaderCollapsed
-            ? 'bg-[#F2F2F7]/85 dark:bg-black/80 [.amoled-mode_&]:bg-black/85 backdrop-blur-2xl backdrop-saturate-180 border-b border-black/[0.06] dark:border-white/[0.08]'
-            : 'bg-transparent border-b border-transparent'
-        }`}
-      >
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-12 flex items-center justify-between gap-2 relative">
-          <div className="w-9 shrink-0" />
+      {/* Unified Top Header Bar */}
+      <header className="sticky top-0 z-20 shrink-0 bg-[#F2F2F7]/85 dark:bg-black/85 [.amoled-mode_&]:bg-black/85 backdrop-blur-2xl backdrop-saturate-180 border-b border-black/[0.06] dark:border-white/[0.08]">
+        <div className="max-w-5xl mx-auto px-3 sm:px-5 pt-[max(0.5rem,var(--safe-top,env(safe-area-inset-top)))] sm:pt-3 [@media(max-height:580px)]:pt-[max(0.35rem,var(--safe-top,env(safe-area-inset-top)))] pb-2 min-h-[44px] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-xl bg-black/[0.06] dark:bg-white/[0.10] text-[var(--ios-accent)] flex items-center justify-center shrink-0">
+              <Clock className="w-4 h-4 stroke-[1.75]" />
+            </div>
+            <h1 className="text-base sm:text-lg font-extrabold tracking-tight text-neutral-950 dark:text-neutral-50 truncate">
+              {ui.toolTabCountdown || '倒数纪念日'}
+            </h1>
+            {countdowns.length > 0 && (
+              <span className="hidden sm:inline text-xs font-medium text-neutral-500 dark:text-neutral-400 tabular-nums truncate">
+                共 {countdowns.length} 项 · 日历同步 {syncedCount} 项
+              </span>
+            )}
+          </div>
 
-          {/* Collapsed Center Title */}
-          <span
-            className={`absolute left-1/2 -translate-x-1/2 text-[16px] font-semibold tracking-tight text-neutral-950 dark:text-white transition-all duration-200 pointer-events-none whitespace-nowrap ${
-              isHeaderCollapsed ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-1'
-            }`}
-          >
-            {ui.toolTabCountdown || '倒数纪念日'}
-          </span>
-
-          {/* Top-Right Minimal Close */}
-          <div className="flex items-center gap-2 shrink-0 z-10">
+          <div className="flex items-center gap-2 shrink-0">
             {onClose && (
               <CircleCloseButton
                 onClick={onClose}
@@ -872,27 +863,9 @@ export const CountdownView: React.FC<CountdownViewProps> = ({
       {/* Main Scroll View */}
       <div
         ref={scrollContainerRef}
-        onScroll={handleScroll}
         className="flex-1 min-h-0 overflow-y-auto overscroll-contain"
       >
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 pb-[max(6rem,calc(env(safe-area-inset-bottom)+5rem))] space-y-4">
-          {/* iOS Large Title + Summary */}
-          <div
-            className={`transition-all duration-200 origin-left ${
-              isHeaderCollapsed ? 'opacity-25 scale-[0.97]' : 'opacity-100 scale-100'
-            }`}
-          >
-            <div className="flex items-baseline justify-between gap-3">
-              <h1 className="text-[30px] sm:text-[34px] font-bold tracking-tight leading-tight text-neutral-950 dark:text-white">
-                {ui.toolTabCountdown || '倒数纪念日'}
-              </h1>
-              {countdowns.length > 0 && (
-                <span className="text-[12px] font-medium text-neutral-500 dark:text-neutral-400 tabular-nums shrink-0">
-                  共 {countdowns.length} 项 · 日历同步 {syncedCount} 项
-                </span>
-              )}
-            </div>
-          </div>
+        <div className="max-w-5xl mx-auto px-3 sm:px-5 pt-3 pb-[max(6rem,calc(env(safe-area-inset-bottom)+5rem))] space-y-4">
 
           {/* Search Capsule + History */}
           {countdowns.length > 0 && (

@@ -44,7 +44,7 @@ import {
   RefreshCw,
   HardDrive,
 } from 'lucide-react';
-import { CircleBackButton, CircleCloseButton } from './IosNavChrome';
+import { CircleCloseButton } from './IosNavChrome';
 import { AppSettings } from '../types/calendar';
 import { triggerHaptic } from '../utils/haptics';
 import { isRtlLanguage } from '../utils/i18n';
@@ -1295,7 +1295,6 @@ export const ExploreEnglishModal: React.FC<ExploreEnglishModalProps> = ({
           }`}
         >
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-            {embedded && <CircleBackButton onClick={onClose} ariaLabel={ui.close} />}
             <div className="w-9 h-9 rounded-xl bg-[var(--ios-accent)] text-white flex items-center justify-center shrink-0">
               <Compass className="w-4.5 h-4.5" strokeWidth={1.75} />
             </div>
@@ -1372,7 +1371,7 @@ export const ExploreEnglishModal: React.FC<ExploreEnglishModalProps> = ({
               </button>
             </div>
 
-            {!embedded && <CircleCloseButton onClick={onClose} ariaLabel={ui.close} dataBack />}
+            <CircleCloseButton onClick={onClose} ariaLabel="关闭" dataBack />
           </div>
         </header>
         )}

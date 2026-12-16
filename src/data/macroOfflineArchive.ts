@@ -4,7 +4,6 @@
  * for offline loading and zero-network chart continuity.
  */
 
-import rawArchive from './macroOfflineArchive2016.json';
 import rawBaseline2016_2026 from './macroBaseline2016_2026.json';
 
 export interface MacroBaselineJson {
@@ -20,10 +19,13 @@ export interface MacroBaselineJson {
   indicatorIds: string[];
   series: Record<string, Record<string, number>>;
   annualTables: Record<string, Record<string, Array<number | null>>>;
+  archiveMeta?: MacroOfflineArchiveJson['meta'];
+  months?: MacroOfflineArchiveJson['months'];
+  core?: MacroOfflineArchiveJson['core'];
+  hhLoans?: MacroOfflineArchiveJson['hhLoans'];
+  tsfSectors?: MacroOfflineArchiveJson['tsfSectors'];
+  majorBonds?: MacroOfflineArchiveJson['majorBonds'];
 }
-
-export const MACRO_BASELINE_2016_2026 = rawBaseline2016_2026 as MacroBaselineJson;
-export const MACRO_BASELINE_VERSION = MACRO_BASELINE_2016_2026.meta.version;
 
 export interface MacroOfflineArchiveJson {
   meta: {
@@ -103,7 +105,18 @@ export interface MacroOfflineArchiveJson {
   majorMacroSeries: Record<string, Record<string, number>>;
 }
 
-export const MACRO_OFFLINE_ARCHIVE = rawArchive as MacroOfflineArchiveJson;
+export const MACRO_BASELINE_2016_2026 = rawBaseline2016_2026 as MacroBaselineJson;
+export const MACRO_BASELINE_VERSION = MACRO_BASELINE_2016_2026.meta.version;
+
+export const MACRO_OFFLINE_ARCHIVE: MacroOfflineArchiveJson = {
+  meta: MACRO_BASELINE_2016_2026.archiveMeta!,
+  months: MACRO_BASELINE_2016_2026.months!,
+  core: MACRO_BASELINE_2016_2026.core!,
+  hhLoans: MACRO_BASELINE_2016_2026.hhLoans!,
+  tsfSectors: MACRO_BASELINE_2016_2026.tsfSectors!,
+  majorBonds: MACRO_BASELINE_2016_2026.majorBonds!,
+  majorMacroSeries: MACRO_BASELINE_2016_2026.series,
+};
 export const MACRO_OFFLINE_ARCHIVE_VERSION = MACRO_OFFLINE_ARCHIVE.meta.version;
 
 export function mapRecordToHistory(

@@ -1404,6 +1404,7 @@ export const PolymarketPulsePanel: React.FC<PolymarketPulsePanelProps> = ({
             </div>
             {isMobileDrawer && (
               <CircleCloseButton
+                dataBack
                 onClick={() => setSelectedEventId(null)}
                 ariaLabel={copy.drawerCloseLabel}
               />

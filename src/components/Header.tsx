@@ -21,7 +21,11 @@ import { WeatherLocation, DetailedWeatherData } from '../types/weather';
 import { formatMonthYear, formatFullDate } from '../utils/dateUtils';
 import { getTranslation, getExtraLabels, getLocaleCode, isChineseLocale } from '../utils/i18n';
 import { saveSettingsToStorage } from '../utils/storage';
-import { fetchWeatherData } from '../utils/weatherService';
+import {
+  fetchWeatherData,
+  getBestCachedWeatherForLocation,
+  isWeatherUtcStale,
+} from '../utils/weatherService';
 import { BACK_PRIORITY, useSystemBackLayer } from '../utils/systemBack';
 import { CircleBackButton } from './IosNavChrome';
 
@@ -130,9 +134,19 @@ export const Header: React.FC<HeaderProps> = ({
     return { temp: 22, icon: 'cloud-sun', text: '' };
   });
 
+  const [isAutoSyncing, setIsAutoSyncing] = useState(false);
+
   useEffect(() => {
     let isMounted = true;
-    if (location) {
+    const cached = getBestCachedWeatherForLocation(location);
+    if (cached?.current) {
+      setCurrentWeather({
+        temp: cached.current.temp,
+        icon: cached.current.weatherIcon || 'cloud-sun',
+        text: cached.current.weatherText || '',
+      });
+    }
+    if (location && !settings.offlineMode && isWeatherUtcStale(cached, 30_000)) {
       fetchWeatherData(location, settings.language).then((data) => {
         if (isMounted && data && data.current) {
           setCurrentWeather({
@@ -153,13 +167,19 @@ export const Header: React.FC<HeaderProps> = ({
         });
       }
     };
+    const handleSyncStart = () => setIsAutoSyncing(true);
+    const handleSyncDone = () => setIsAutoSyncing(false);
 
     window.addEventListener('weather-updated', handleWeatherUpdate);
+    window.addEventListener('app-live-sync-start', handleSyncStart);
+    window.addEventListener('app-live-sync', handleSyncDone);
     return () => {
       isMounted = false;
       window.removeEventListener('weather-updated', handleWeatherUpdate);
+      window.removeEventListener('app-live-sync-start', handleSyncStart);
+      window.removeEventListener('app-live-sync', handleSyncDone);
     };
-  }, [location, settings.language]);
+  }, [location, settings.language, settings.offlineMode]);
 
   // 6 World Clock Styles (swipeable)
   const [activeMode, setActiveMode] = useState<WorldClockMode>(settings.worldClockMode || 'flip');
@@ -544,14 +564,14 @@ export const Header: React.FC<HeaderProps> = ({
                 <button
                   type="button"
                   role="menuitem"
-                  disabled={isRefreshingAll}
+                  disabled={isRefreshingAll || isAutoSyncing}
                   onClick={() => {
                     onRefreshAll?.();
                     setIsSettingsMenuOpen(false);
                   }}
                   className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-neutral-900 dark:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer disabled:opacity-60"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 text-[var(--ios-accent)] shrink-0 ${isRefreshingAll ? 'animate-spin' : ''}`} />
+                  <RefreshCw className={`w-3.5 h-3.5 text-[var(--ios-accent)] shrink-0 ${isRefreshingAll || isAutoSyncing ? 'animate-spin' : ''}`} />
                   <span>{ui.refreshLabel}</span>
                 </button>
 

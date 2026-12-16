@@ -281,14 +281,14 @@ let cachedDocs: LifeGuideDocsPack | null = null;
 
 export async function loadBuiltInLifeGuideCorpus(): Promise<LifeGuideCorpusPack> {
   if (cachedCorpus) return cachedCorpus;
-  const data = await loadJsonAsset<LifeGuideCorpusPack>('data/lifeGuideBook.json');
+  const data = await loadJsonAsset<LifeGuideCorpusPack>('data/life-guide/lifeGuideBook.json');
   cachedCorpus = data;
   return data;
 }
 
 export async function loadBuiltInLifeGuideDocs(): Promise<LifeGuideDocsPack> {
   if (cachedDocs) return cachedDocs;
-  const data = await loadJsonAsset<LifeGuideDocsPack>('data/lifeGuideDocs.json');
+  const data = await loadJsonAsset<LifeGuideDocsPack>('data/life-guide/lifeGuideDocs.json');
   cachedDocs = data;
   return data;
 }

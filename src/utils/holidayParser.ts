@@ -323,64 +323,78 @@ export function getHolidayForDate(
   return map.get(dateStr) || null;
 }
 
+const inFlightRegionalHolidayPromises = new Map<string, Promise<ParsedHoliday[]>>();
+
 export async function syncRegionalHolidaysOnline(
   year: number,
   language: Language,
   location?: WeatherLocation | null,
   offlineMode: boolean = false
 ): Promise<ParsedHoliday[]> {
-  if (offlineMode) return [];
-  const region = resolveHolidayRegion(location, language);
-
-  if (region === 'CN') {
-    const cnDays = await fetchChineseHolidaysOnline(year);
-    const mapped: ParsedHoliday[] = cnDays.map((d) => ({
-      date: d.date,
-      name: d.name,
-      localName: d.name,
-      region: 'CN',
-      isStatutory: true,
-      isOffDay: d.isOffDay,
-      source: 'online',
-    }));
-    if (mapped.length > 0) {
-      try {
-        localStorage.setItem(`${REGIONAL_HOLIDAY_CACHE_PREFIX}CN_${year}`, JSON.stringify(mapped));
-      } catch {}
-    }
-    return mapped;
-  }
-
-  // Supported ISO country codes on Nager.Date public holiday API
-  const countryCodeMap: Partial<Record<HolidayRegionCode, string>> = {
-    TW: 'TW',
-    US: 'US',
-    JP: 'JP',
-    KR: 'KR',
-    FR: 'FR',
-    GB: 'GB',
-    RU: 'RU',
-  };
-  const countryCode = countryCodeMap[region];
-  if (!countryCode) return [];
-
-  try {
-    const res = await fetchWithTimeout(
-      `https://date.nager.at/api/v3/PublicHolidays/${year}/${countryCode}`,
-      { cache: 'no-store' },
-      6500
-    );
-    if (!res.ok) return [];
-    const data = await res.json();
-    const parsed = parseHolidayFeed(data, region);
-    if (parsed.length > 0) {
-      try {
-        localStorage.setItem(`${REGIONAL_HOLIDAY_CACHE_PREFIX}${region}_${year}`, JSON.stringify(parsed));
-        window.dispatchEvent(new CustomEvent('holiday-cn-updated', { detail: { year, region, count: parsed.length } }));
-      } catch {}
-    }
-    return parsed;
-  } catch {
+  if (offlineMode || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
     return [];
   }
+  const region = resolveHolidayRegion(location, language);
+  const inflightKey = `${region}_${year}`;
+  const existing = inFlightRegionalHolidayPromises.get(inflightKey);
+  if (existing) return existing;
+
+  const task = (async (): Promise<ParsedHoliday[]> => {
+    if (region === 'CN') {
+      const cnDays = await fetchChineseHolidaysOnline(year);
+      const mapped: ParsedHoliday[] = cnDays.map((d) => ({
+        date: d.date,
+        name: d.name,
+        localName: d.name,
+        region: 'CN',
+        isStatutory: true,
+        isOffDay: d.isOffDay,
+        source: 'online',
+      }));
+      if (mapped.length > 0) {
+        try {
+          localStorage.setItem(`${REGIONAL_HOLIDAY_CACHE_PREFIX}CN_${year}`, JSON.stringify(mapped));
+        } catch {}
+      }
+      return mapped;
+    }
+
+    // Supported ISO country codes on Nager.Date public holiday API
+    const countryCodeMap: Partial<Record<HolidayRegionCode, string>> = {
+      TW: 'TW',
+      US: 'US',
+      JP: 'JP',
+      KR: 'KR',
+      FR: 'FR',
+      GB: 'GB',
+      RU: 'RU',
+    };
+    const countryCode = countryCodeMap[region];
+    if (!countryCode) return [];
+
+    try {
+      const res = await fetchWithTimeout(
+        `https://date.nager.at/api/v3/PublicHolidays/${year}/${countryCode}`,
+        { cache: 'no-store' },
+        5500
+      );
+      if (!res.ok) return [];
+      const data = await res.json();
+      const parsed = parseHolidayFeed(data, region);
+      if (parsed.length > 0) {
+        try {
+          localStorage.setItem(`${REGIONAL_HOLIDAY_CACHE_PREFIX}${region}_${year}`, JSON.stringify(parsed));
+          window.dispatchEvent(new CustomEvent('holiday-cn-updated', { detail: { year, region, count: parsed.length } }));
+        } catch {}
+      }
+      return parsed;
+    } catch {
+      return [];
+    } finally {
+      inFlightRegionalHolidayPromises.delete(inflightKey);
+    }
+  })();
+
+  inFlightRegionalHolidayPromises.set(inflightKey, task);
+  return task;
 }

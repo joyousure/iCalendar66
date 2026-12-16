@@ -7,6 +7,9 @@ export interface HolidayCnDay {
 }
 
 const HOLIDAY_CACHE_KEY_PREFIX = 'statutory_holidays_cache_';
+const HOLIDAY_SYNC_TS_PREFIX = 'statutory_holidays_ts_';
+const HOLIDAY_STALE_MS = 12 * 60 * 60 * 1000;
+const inFlightCnHolidayPromises = new Map<number, Promise<HolidayCnDay[]>>();
 
 export function getChineseHolidayDay(dateStr: string): HolidayCnDay | null {
   const [y] = dateStr.split('-');
@@ -21,38 +24,56 @@ export function getChineseHolidayDay(dateStr: string): HolidayCnDay | null {
 }
 
 export async function fetchChineseHolidaysOnline(year: number): Promise<HolidayCnDay[]> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return [];
+  }
+  const existing = inFlightCnHolidayPromises.get(year);
+  if (existing) return existing;
+
   const mirrors = [
     `https://cdn.jsdelivr.net/gh/NateScarlet/holiday-cn@master/${year}.json`,
     `https://fastly.jsdelivr.net/gh/NateScarlet/holiday-cn@master/${year}.json`,
     `https://raw.githubusercontent.com/NateScarlet/holiday-cn/master/${year}.json`,
   ];
 
-  for (const url of mirrors) {
+  const req = (async () => {
     try {
-      const res = await fetchWithTimeout(url, { cache: 'no-store' }, 6500);
-      if (!res.ok) continue;
-      const data = await res.json();
+      const days = await Promise.any(
+        mirrors.map(async (url) => {
+          const res = await fetchWithTimeout(url, { cache: 'no-store' }, 5500);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          if (!data || !Array.isArray(data.days)) {
+            throw new Error('Invalid holiday payload');
+          }
+          interface RawHolidayCnDay {
+            name: string;
+            date: string;
+            isOffDay?: boolean;
+          }
+          return (data.days as RawHolidayCnDay[]).map((d) => ({
+            name: d.name,
+            date: d.date,
+            isOffDay: Boolean(d.isOffDay),
+          }));
+        })
+      );
 
-      if (data && Array.isArray(data.days)) {
-        interface RawHolidayCnDay {
-          name: string;
-          date: string;
-          isOffDay?: boolean;
-        }
-        const days: HolidayCnDay[] = (data.days as RawHolidayCnDay[]).map((d) => ({
-          name: d.name,
-          date: d.date,
-          isOffDay: Boolean(d.isOffDay),
-        }));
+      try {
         localStorage.setItem(`${HOLIDAY_CACHE_KEY_PREFIX}${year}`, JSON.stringify(days));
-        window.dispatchEvent(new CustomEvent('holiday-cn-updated', { detail: { year, count: days.length } }));
-        return days;
-      }
-    } catch {}
-  }
+        localStorage.setItem(`${HOLIDAY_SYNC_TS_PREFIX}${year}`, String(Date.now()));
+      } catch {}
+      window.dispatchEvent(new CustomEvent('holiday-cn-updated', { detail: { year, count: days.length } }));
+      return days;
+    } catch {
+      return [];
+    } finally {
+      inFlightCnHolidayPromises.delete(year);
+    }
+  })();
 
-  console.warn(`Online holiday sync failed for ${year}, fallback to offline rules.`);
-  return [];
+  inFlightCnHolidayPromises.set(year, req);
+  return req;
 }
 
 export function hasChineseHolidaysForYear(year: number): boolean {
@@ -63,6 +84,16 @@ export function hasChineseHolidaysForYear(year: number): boolean {
     return Array.isArray(parsed) && parsed.length > 0;
   } catch {
     return false;
+  }
+}
+
+export function isChineseHolidaysStale(year: number, maxAgeMs: number = HOLIDAY_STALE_MS): boolean {
+  if (!hasChineseHolidaysForYear(year)) return true;
+  try {
+    const ts = Number(localStorage.getItem(`${HOLIDAY_SYNC_TS_PREFIX}${year}`) || '0');
+    return !Number.isFinite(ts) || Date.now() - ts > maxAgeMs;
+  } catch {
+    return true;
   }
 }
 
@@ -79,7 +110,7 @@ export function getLatestAvailableHolidayYear(baseYear: number = new Date().getF
 export function autoLoadChineseHolidays(year: number): void {
   const targetYears = Array.from(new Set([year, Math.max(year + 1, 2027)]));
   for (const y of targetYears) {
-    if (!hasChineseHolidaysForYear(y)) {
+    if (isChineseHolidaysStale(y)) {
       fetchChineseHolidaysOnline(y).catch(() => {});
     }
   }

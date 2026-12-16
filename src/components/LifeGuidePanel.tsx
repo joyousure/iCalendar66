@@ -49,12 +49,15 @@ import {
   syncAndLoadLifeGuideCorpusIdb,
   syncAndLoadLifeGuideDocsIdb,
 } from '../utils/offlineDb';
-import { CircleBackButton } from './IosNavChrome';
+import { CircleCloseButton } from './IosNavChrome';
+import { ShimmerSkeleton } from './ShimmerSkeleton';
+import { BACK_PRIORITY, useSystemBackLayer } from '../utils/systemBack';
 
 interface LifeGuidePanelProps {
   closeButton: React.ReactNode;
   onToast: (msg: string) => void;
   initialEntryRequest?: { id: string; seq: number } | null;
+  onMobileReaderOpenChange?: (isOpen: boolean) => void;
 }
 
 type GuideMode = 'explore' | 'selfcheck' | 'docs' | 'saved';
@@ -79,6 +82,7 @@ export const LifeGuidePanel: React.FC<LifeGuidePanelProps> = ({
   closeButton,
   onToast,
   initialEntryRequest = null,
+  onMobileReaderOpenChange,
 }) => {
   const [corpus, setCorpus] = useState<LifeGuideCorpusPack | null>(null);
   const [docsPack, setDocsPack] = useState<LifeGuideDocsPack | null>(null);
@@ -88,6 +92,18 @@ export const LifeGuidePanel: React.FC<LifeGuidePanelProps> = ({
 
   const [mode, setMode] = useState<GuideMode>('explore');
   const [mobilePane, setMobilePane] = useState<'list' | 'reader'>('list');
+  const [isLgDesktop, setIsLgDesktop] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : true
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const sync = () => setIsLgDesktop(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
 
   // Explore filters (modeled after HowToLiveBetter index.html)
   const [searchQuery, setSearchQuery] = useState('');
@@ -367,6 +383,62 @@ export const LifeGuidePanel: React.FC<LifeGuidePanelProps> = ({
     setHideDisputed(false);
   }, []);
 
+  const isMobileFullscreenReader =
+    !isLgDesktop &&
+    mobilePane === 'reader' &&
+    ((mode === 'explore' && !showGoogleLanding) || mode === 'docs');
+
+  useEffect(() => {
+    onMobileReaderOpenChange?.(isMobileFullscreenReader);
+    return () => {
+      onMobileReaderOpenChange?.(false);
+    };
+  }, [isMobileFullscreenReader, onMobileReaderOpenChange]);
+
+  useSystemBackLayer(
+    mode === 'explore' &&
+      exploreResultsOpen &&
+      !showGoogleLanding &&
+      !isMobileFullscreenReader &&
+      !showStorageDrawer &&
+      !activeTermMeaning,
+    () => {
+      resetExploreFilters();
+      setShowFiltersBar(false);
+      setExploreResultsOpen(false);
+    },
+    BACK_PRIORITY.SUB_VIEW + 4,
+    'lifeguide-explore-results'
+  );
+
+  useSystemBackLayer(
+    mode === 'selfcheck' && selfcheckView === 'report' && !showStorageDrawer,
+    () => setSelfcheckView('questions'),
+    BACK_PRIORITY.SUB_VIEW + 8,
+    'lifeguide-selfcheck-report'
+  );
+
+  useSystemBackLayer(
+    isMobileFullscreenReader && !showStorageDrawer && !activeTermMeaning,
+    () => setMobilePane('list'),
+    BACK_PRIORITY.SUB_VIEW + 12,
+    'lifeguide-mobile-reader'
+  );
+
+  useSystemBackLayer(
+    showStorageDrawer && !activeTermMeaning,
+    () => setShowStorageDrawer(false),
+    BACK_PRIORITY.MODAL,
+    'lifeguide-storage-drawer'
+  );
+
+  useSystemBackLayer(
+    Boolean(activeTermMeaning),
+    () => setActiveTermMeaning(null),
+    BACK_PRIORITY.INNER_OVERLAY,
+    'lifeguide-term-meaning'
+  );
+
   const submitGoogleSearch = useCallback(
     (overrideQuery?: string) => {
       if (typeof overrideQuery === 'string') {
@@ -585,9 +657,9 @@ export const LifeGuidePanel: React.FC<LifeGuidePanelProps> = ({
   return (
     <div className="h-full flex flex-col overflow-hidden gap-2.5">
       {/* Top Header Bar */}
-      <div className="flex items-center justify-between gap-2 border-b border-stone-200/80 dark:border-white/10 pb-2 shrink-0">
+      <div className="min-h-[44px] flex items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.08] pb-2 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
-          <h2 className="text-base sm:text-lg font-bold tracking-tight text-stone-900 dark:text-stone-50 flex items-center gap-2 whitespace-nowrap shrink-0">
+          <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-neutral-950 dark:text-neutral-50 flex items-center gap-2 whitespace-nowrap shrink-0">
             <Compass className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
             <span>人生指南</span>
           </h2>
@@ -732,8 +804,11 @@ export const LifeGuidePanel: React.FC<LifeGuidePanelProps> = ({
       </div>
 
       {isLoadingCorpus ? (
-        <div className="flex-1 min-h-0 flex items-center justify-center text-xs text-stone-500 dark:text-stone-400">
-          正在从本地 IndexedDB 加载《高性价比人生指南》离线库...
+        <div className="flex-1 min-h-0 overflow-hidden p-4 space-y-3">
+          <div className="text-xs text-stone-500 dark:text-stone-400">
+            正在按需加载《高性价比人生指南》离线库并写入本地 IndexedDB 缓存...
+          </div>
+          <ShimmerSkeleton variant="list" count={6} />
         </div>
       ) : (
         <>
@@ -1223,8 +1298,10 @@ export const LifeGuidePanel: React.FC<LifeGuidePanelProps> = ({
 
                 {/* Right Detail Reader */}
                 <div
-                  className={`lg:col-span-7 min-h-0 flex flex-col border border-black/[0.06] dark:border-white/[0.08] rounded-2xl bg-white dark:bg-[#1C1C1E] overflow-hidden ${
-                    mobilePane === 'list' ? 'hidden lg:flex' : 'flex'
+                  className={`min-h-0 flex flex-col bg-white dark:bg-[#1C1C1E] overflow-hidden lg:col-span-7 lg:rounded-2xl lg:border lg:border-black/[0.06] lg:dark:border-white/[0.08] ${
+                    mobilePane === 'list'
+                      ? 'hidden lg:flex'
+                      : 'fixed inset-0 z-30 flex lg:static lg:inset-auto lg:z-auto'
                   }`}
                 >
                   {!activeEntry ? (
@@ -1234,14 +1311,9 @@ export const LifeGuidePanel: React.FC<LifeGuidePanelProps> = ({
                   ) : (
                     <>
                       {/* Reader Action Toolbar */}
-                      <div className="px-4 py-2 border-b border-stone-200/80 dark:border-white/10 flex items-center justify-between gap-2 shrink-0">
+                      <div className="px-3 sm:px-4 pt-[max(0.5rem,var(--safe-top,env(safe-area-inset-top)))] lg:pt-2 pb-2 min-h-[44px] border-b border-black/[0.06] dark:border-white/10 flex items-center justify-between gap-2 shrink-0 bg-white/85 dark:bg-[#1C1C1E]/85 backdrop-blur-xl">
                         <div className="flex items-center gap-2 min-w-0">
-                          <CircleBackButton
-                            onClick={() => setMobilePane('list')}
-                            ariaLabel="返回目录"
-                            className="lg:hidden"
-                          />
-                          <span className="text-xs text-stone-500 dark:text-stone-400 truncate tabular-nums">
+                          <span className="text-xs font-medium text-stone-600 dark:text-stone-300 truncate tabular-nums">
                             第 {activeEntry.sec} 节 · {chapterBySec.get(activeEntry.sec)?.title} · 第 {activeEntry.n} 条
                           </span>
                         </div>
@@ -1302,6 +1374,15 @@ export const LifeGuidePanel: React.FC<LifeGuidePanelProps> = ({
                               <Copy className="w-3.5 h-3.5" />
                             )}
                           </button>
+
+                          {isMobileFullscreenReader && (
+                            <CircleCloseButton
+                              onClick={() => setMobilePane('list')}
+                              ariaLabel="关闭"
+                              dataBack
+                              className="lg:hidden"
+                            />
+                          )}
                         </div>
                       </div>
 
@@ -1540,7 +1621,7 @@ export const LifeGuidePanel: React.FC<LifeGuidePanelProps> = ({
                     }
                     className="px-3.5 py-1 text-xs font-semibold rounded-full bg-[var(--ios-accent)] text-white hover:opacity-90 active:scale-[0.98] transition-all cursor-pointer"
                   >
-                    {selfcheckView === 'questions' ? '查看差距分析' : '返回继续答题'}
+                    {selfcheckView === 'questions' ? '查看差距分析' : '继续答题'}
                   </button>
                 </div>
               </div>
@@ -1951,21 +2032,26 @@ export const LifeGuidePanel: React.FC<LifeGuidePanelProps> = ({
               </div>
 
               <div
-                className={`lg:col-span-8 min-h-0 flex flex-col border border-black/[0.06] dark:border-white/[0.08] rounded-2xl bg-white dark:bg-[#1C1C1E] overflow-hidden ${
-                  mobilePane === 'list' ? 'hidden lg:flex' : 'flex'
+                className={`min-h-0 flex flex-col bg-white dark:bg-[#1C1C1E] overflow-hidden lg:col-span-8 lg:rounded-2xl lg:border lg:border-black/[0.06] lg:dark:border-white/[0.08] ${
+                  mobilePane === 'list'
+                    ? 'hidden lg:flex'
+                    : 'fixed inset-0 z-30 flex lg:static lg:inset-auto lg:z-auto'
                 }`}
               >
                 {activeDoc && (
                   <>
-                    <div className="px-4 py-2 border-b border-black/[0.06] dark:border-white/10 flex items-center justify-between gap-2 shrink-0">
-                      <CircleBackButton
-                        onClick={() => setMobilePane('list')}
-                        ariaLabel="返回专题目录"
-                        className="lg:hidden"
-                      />
-                      <span className="text-xs text-stone-500 dark:text-stone-400 truncate">
-                        按时间先后与操作场景整理 · 点击条目指路可直达循证依据
+                    <div className="px-4 pt-[max(0.5rem,var(--safe-top,env(safe-area-inset-top)))] lg:pt-2 pb-2 min-h-[44px] border-b border-black/[0.06] dark:border-white/10 flex items-center justify-between gap-2 shrink-0 bg-white/85 dark:bg-[#1C1C1E]/85 backdrop-blur-xl">
+                      <span className="text-xs font-medium text-stone-600 dark:text-stone-300 truncate">
+                        {activeDoc.title}
                       </span>
+                      {isMobileFullscreenReader && (
+                        <CircleCloseButton
+                          onClick={() => setMobilePane('list')}
+                          ariaLabel="关闭"
+                          dataBack
+                          className="lg:hidden"
+                        />
+                      )}
                     </div>
 
                     <div className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-8 pt-5 pb-24">

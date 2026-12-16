@@ -215,78 +215,83 @@ export function toggleFavoriteWeatherCity(
   return { favorites: next, added: true, limitReached: false };
 }
 
+let locationDetectInFlight: Promise<WeatherLocation> | null = null;
+
 async function detectIpLocationFallback(lang?: Language): Promise<WeatherLocation> {
-  // 1. ipwho.is
-  try {
-    const res = await fetchWithTimeout('https://ipwho.is/', { cache: 'no-store' }, 5000);
-    if (res.ok) {
-      const data = await res.json();
-      if (data && data.success !== false && typeof data.latitude === 'number' && typeof data.longitude === 'number') {
-        const loc: WeatherLocation = {
-          name: data.city || data.region || getLocalizedCurrentLocationLabel(lang),
-          country: data.country || '',
-          admin1: data.region || '',
-          latitude: data.latitude,
-          longitude: data.longitude,
-          timezone: data.timezone?.id || undefined,
-          isCustom: true,
-        };
-        saveSavedLocation(loc);
-        return loc;
-      }
+  const tryIpWho = async (): Promise<WeatherLocation> => {
+    const res = await fetchWithTimeout('https://ipwho.is/', { cache: 'no-store' }, 4200);
+    if (!res.ok) throw new Error('ipwho failed');
+    const data = await res.json();
+    if (data && data.success !== false && typeof data.latitude === 'number' && typeof data.longitude === 'number') {
+      return {
+        name: data.city || data.region || getLocalizedCurrentLocationLabel(lang),
+        country: data.country || '',
+        admin1: data.region || '',
+        latitude: data.latitude,
+        longitude: data.longitude,
+        timezone: data.timezone?.id || undefined,
+        isCustom: true,
+      };
     }
-  } catch {}
+    throw new Error('ipwho invalid');
+  };
 
-  // 2. ipapi.co
-  try {
-    const res = await fetchWithTimeout('https://ipapi.co/json/', { cache: 'no-store' }, 5000);
-    if (res.ok) {
-      const data = await res.json();
-      if (!data?.error && typeof data?.latitude === 'number' && typeof data?.longitude === 'number') {
-        const loc: WeatherLocation = {
-          name: data.city || data.region || getLocalizedCurrentLocationLabel(lang),
-          country: data.country_name || data.country || '',
-          admin1: data.region || '',
-          latitude: data.latitude,
-          longitude: data.longitude,
-          timezone: data.timezone || undefined,
-          isCustom: true,
-        };
-        saveSavedLocation(loc);
-        return loc;
-      }
+  const tryIpApi = async (): Promise<WeatherLocation> => {
+    const res = await fetchWithTimeout('https://ipapi.co/json/', { cache: 'no-store' }, 4200);
+    if (!res.ok) throw new Error('ipapi failed');
+    const data = await res.json();
+    if (!data?.error && typeof data?.latitude === 'number' && typeof data?.longitude === 'number') {
+      return {
+        name: data.city || data.region || getLocalizedCurrentLocationLabel(lang),
+        country: data.country_name || data.country || '',
+        admin1: data.region || '',
+        latitude: data.latitude,
+        longitude: data.longitude,
+        timezone: data.timezone || undefined,
+        isCustom: true,
+      };
     }
-  } catch {}
+    throw new Error('ipapi invalid');
+  };
 
-  // 3. geojs.io
-  try {
-    const res = await fetchWithTimeout('https://get.geojs.io/v1/ip/geo.json', { cache: 'no-store' }, 5000);
-    if (res.ok) {
-      const data = await res.json();
-      const lat = parseFloat(String(data?.latitude ?? ''));
-      const lng = parseFloat(String(data?.longitude ?? ''));
-      if (Number.isFinite(lat) && Number.isFinite(lng)) {
-        const loc: WeatherLocation = {
-          name: data.city || data.region || getLocalizedCurrentLocationLabel(lang),
-          country: data.country || '',
-          admin1: data.region || '',
-          latitude: lat,
-          longitude: lng,
-          timezone: data.timezone || undefined,
-          isCustom: true,
-        };
-        saveSavedLocation(loc);
-        return loc;
-      }
+  const tryGeoJs = async (): Promise<WeatherLocation> => {
+    const res = await fetchWithTimeout('https://get.geojs.io/v1/ip/geo.json', { cache: 'no-store' }, 4200);
+    if (!res.ok) throw new Error('geojs failed');
+    const data = await res.json();
+    const lat = parseFloat(String(data?.latitude ?? ''));
+    const lng = parseFloat(String(data?.longitude ?? ''));
+    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      return {
+        name: data.city || data.region || getLocalizedCurrentLocationLabel(lang),
+        country: data.country || '',
+        admin1: data.region || '',
+        latitude: lat,
+        longitude: lng,
+        timezone: data.timezone || undefined,
+        isCustom: true,
+      };
     }
-  } catch {}
+    throw new Error('geojs invalid');
+  };
 
-  return getSavedLocation() || (lang ? getLocalizedDefaultLocation(lang) : DEFAULT_LOCATION);
+  try {
+    const loc = await Promise.any([tryIpWho(), tryIpApi(), tryGeoJs()]);
+    saveSavedLocation(loc);
+    return loc;
+  } catch {
+    return getSavedLocation() || (lang ? getLocalizedDefaultLocation(lang) : DEFAULT_LOCATION);
+  }
 }
 
 export async function detectCurrentLocation(lang?: Language): Promise<WeatherLocation> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return getSavedLocation() || (lang ? getLocalizedDefaultLocation(lang) : DEFAULT_LOCATION);
+  }
+  if (locationDetectInFlight) {
+    return locationDetectInFlight;
+  }
   const geoLang = lang === 'zh-CN' || lang === 'zh-TW' ? 'zh' : (lang || 'en');
-  return new Promise((resolve) => {
+  locationDetectInFlight = new Promise<WeatherLocation>((resolve) => {
     if (typeof navigator !== 'undefined' && 'geolocation' in navigator) {
       navigator.geolocation.getCurrentPosition(
         async (position) => {
@@ -299,9 +304,9 @@ export async function detectCurrentLocation(lang?: Language): Promise<WeatherLoc
 
           try {
             const [revRes, tzRes, bdcRes] = await Promise.allSettled([
-              fetchWithTimeout(`https://geocoding-api.open-meteo.com/v1/reverse?latitude=${lat}&longitude=${lng}&count=1&language=${encodeURIComponent(geoLang)}`, {}, 5500),
-              fetchWithTimeout(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m&timezone=auto`, {}, 5500),
-              fetchWithTimeout(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lng}&localityLanguage=${encodeURIComponent(geoLang)}`, {}, 5500),
+              fetchWithTimeout(`https://geocoding-api.open-meteo.com/v1/reverse?latitude=${lat}&longitude=${lng}&count=1&language=${encodeURIComponent(geoLang)}`, {}, 4500),
+              fetchWithTimeout(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m&timezone=auto`, {}, 4500),
+              fetchWithTimeout(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lng}&localityLanguage=${encodeURIComponent(geoLang)}`, {}, 4500),
             ]);
 
             if (tzRes.status === 'fulfilled' && tzRes.value.ok) {
@@ -348,12 +353,16 @@ export async function detectCurrentLocation(lang?: Language): Promise<WeatherLoc
           const ipLoc = await detectIpLocationFallback(lang);
           resolve(ipLoc);
         },
-        { timeout: 6000, enableHighAccuracy: true, maximumAge: 60000 }
+        { timeout: 3500, enableHighAccuracy: false, maximumAge: 180000 }
       );
     } else {
       detectIpLocationFallback(lang).then(resolve);
     }
+  }).finally(() => {
+    locationDetectInFlight = null;
   });
+
+  return locationDetectInFlight;
 }
 
 export function getLocalizedWeatherText(code: number, lang: Language): string {
@@ -401,6 +410,9 @@ export async function fetchWeatherData(
   _lang: Language,
   forceRefresh: boolean = false
 ): Promise<DetailedWeatherData | null> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return getBestCachedWeatherForLocation(location);
+  }
   try {
     const lat = location.latitude;
     const lng = location.longitude;

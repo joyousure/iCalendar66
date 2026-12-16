@@ -79,8 +79,6 @@ export default defineConfig(({ command, mode }) => {
       watch: {
         ignored: [
           '**/public/data/**',
-          '**/src/data/k12/**',
-          '**/src/data/lifeGuide*.json',
           '**/server/**',
           '**/server.ts',
           '**/dist/**',
@@ -124,7 +122,6 @@ export default defineConfig(({ command, mode }) => {
             if (
               id.includes('src/data/ieltsData') ||
               id.includes('src/data/englishVaultData') ||
-              id.includes('src/data/openIeltsData') ||
               id.includes('src/data/englishExpandedPack')
             ) {
               return 'explore-english-data';

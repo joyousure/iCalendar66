@@ -3887,8 +3887,35 @@ interface TriSourceEnvelope {
   };
 }
 
-export async function fetchTriSourceMacroEnvelope(_forceRefresh: boolean = false): Promise<TriSourceEnvelope | null> {
-  return null;
+let triSourceInFlight: Promise<TriSourceEnvelope | null> | null = null;
+
+export async function fetchTriSourceMacroEnvelope(forceRefresh: boolean = false): Promise<TriSourceEnvelope | null> {
+  if (isNativeCapacitor() || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+    return null;
+  }
+  if (triSourceInFlight && !forceRefresh) {
+    return triSourceInFlight;
+  }
+  triSourceInFlight = (async (): Promise<TriSourceEnvelope | null> => {
+    try {
+      const res = await fetchWithTimeout(
+        `/api/macro/tri-source${forceRefresh ? `?force=1&_utc=${Date.now()}` : ''}`,
+        { cache: 'no-store' },
+        7500
+      );
+      if (!res.ok) return null;
+      const json = (await res.json()) as TriSourceEnvelope;
+      if (json && Array.isArray(json.channels)) {
+        return json;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      triSourceInFlight = null;
+    }
+  })();
+  return triSourceInFlight;
 }
 
 function buildReconciledSourceLabel(baseAgency: string, _channels: TriSourceChannelHealth[]): string {

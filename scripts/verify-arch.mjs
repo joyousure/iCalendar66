@@ -36,9 +36,14 @@ const forbiddenPaths = [
   'public/k12-data',
   'public/data/lifeGuideBook.json',
   'public/data/lifeGuideDocs.json',
+  'src/data/k12',
+  'src/data/lifeGuideBook.json',
+  'src/data/lifeGuideDocs.json',
+  'src/data/macroOfflineArchive2016.json',
+  'src/data/openIeltsData.ts',
   'src/data/cn-math-taxonomy',
-  'src/data/k12/mappings/hujiao_math.json',
-  'src/data/k12/mappings/hujiao_math.example.json',
+  'public/data/k12/mappings/hujiao_math.json',
+  'public/data/k12/mappings/hujiao_math.example.json',
 ];
 for (const rel of forbiddenPaths) {
   if (fs.existsSync(path.join(ROOT, rel))) {
@@ -127,12 +132,13 @@ for (const comp of lazyExpected) {
   }
 }
 
-// 5. Validate consolidated static JSON packs under src/data & live snapshot JSONs under public/data
+// 5. Validate deduplicated src/data baseline & externalized large JSON packs under public/data
 for (const reqJson of [
-  'src/data/lifeGuideBook.json',
-  'src/data/lifeGuideDocs.json',
-  'src/data/k12/topics.json',
-  'src/data/k12/mappings/hujiao-math.json',
+  'src/data/macroBaseline2016_2026.json',
+  'public/data/life-guide/lifeGuideBook.json',
+  'public/data/life-guide/lifeGuideDocs.json',
+  'public/data/k12/topics.json',
+  'public/data/k12/mappings/hujiao-math.json',
 ]) {
   if (!fs.existsSync(path.join(ROOT, reqJson))) {
     fail(`Missing consolidated offline data file: ${reqJson}`);
@@ -160,4 +166,4 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-console.log('[verify-arch] All pure-web architecture, consolidated src/data, and lazy-load gates PASSED.');
+console.log('[verify-arch] All pure-web architecture, externalized public/data, deduplicated src/data, and lazy-load gates PASSED.');
