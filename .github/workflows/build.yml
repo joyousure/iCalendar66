@@ -79,7 +79,7 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Restore Icons and Configure Android SDK 35 & Permissions
+      - name: Restore Icons and Configure Android SDK 35 & Back Gesture
         run: |
           if [ -d "resources/android-res" ]; then
             cp -r resources/android-res/* android/app/src/main/res/
@@ -121,6 +121,7 @@ jobs:
                 ["android:hardwareAccelerated", "true"],
                 ["android:usesCleartextTraffic", "true"],
                 ["android:resizeableActivity", "true"],
+                ["android:enableOnBackInvokedCallback", "false"],
               ];
               for (const [attr, val] of appAttrs) {
                 if (!xml.includes(attr)) {
