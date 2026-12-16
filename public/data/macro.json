@@ -1,71 +1,50 @@
 {
   "ok": true,
-  "syncedAt": 1797321189020,
+  "syncedAt": 1797425517390,
   "sourcesUsed": [
     "Federal Reserve",
-    "CNBC Economy",
-    "Google Business"
+    "CNBC Economy"
   ],
   "series": {},
   "headlines": [
     {
       "media": "Federal Reserve",
       "title": "Federal Reserve Board issues enforcement actions with former employee of BancFirst, former employee of Bank of Hawaii, and former employee of Frost Bank",
-      "pubDate": "2026-12-15"
+      "pubDate": "2026-12-16"
     },
     {
       "media": "Federal Reserve",
       "title": "Agencies issue final rules to modernize the regulatory capital framework and maintain the strength of the banking system",
-      "pubDate": "2026-12-15"
+      "pubDate": "2026-12-16"
     },
     {
       "media": "Federal Reserve",
       "title": "Federal Reserve issues FOMC statement",
-      "pubDate": "2026-12-15"
+      "pubDate": "2026-12-16"
     },
     {
       "media": "Federal Reserve",
       "title": "Federal Reserve Board and Federal Open Market Committee release economic projections from the December 8-9 FOMC meeting",
+      "pubDate": "2026-12-16"
+    },
+    {
+      "media": "CNBC Economy",
+      "title": "Japan exports growth in November sharply misses estimates, imports overshoot expectations",
+      "pubDate": "2026-12-16"
+    },
+    {
+      "media": "CNBC Economy",
+      "title": "The economy isn&apos;t doing Main Street many favors",
+      "pubDate": "2026-12-15"
+    },
+    {
+      "media": "CNBC Economy",
+      "title": "Wholesale prices fell 0.1% in November, but core excluding food and energy rose 0.4%",
       "pubDate": "2026-12-15"
     },
     {
       "media": "CNBC Economy",
       "title": "China&apos;s economy shows continued weakness in November as key economic indicators disappoint",
-      "pubDate": "2026-12-15"
-    },
-    {
-      "media": "CNBC Economy",
-      "title": "India’s retail inflation jumps to 6.17% in November, undershooting forecasts",
-      "pubDate": "2026-12-14"
-    },
-    {
-      "media": "CNBC Economy",
-      "title": "Last-minute revelation in Lisa Cook hearing: There’s no DOJ case against her",
-      "pubDate": "2026-12-14"
-    },
-    {
-      "media": "CNBC Economy",
-      "title": "Fed&apos;s Warsh may not be able to avoid the Cook case much longer",
-      "pubDate": "2026-12-14"
-    },
-    {
-      "media": "Google Business",
-      "title": "Warren Buffett Didn’t Forget Employees, Journalists and a Bridge Partner in His Will - The New York Times",
-      "pubDate": "2026-12-15"
-    },
-    {
-      "media": "Google Business",
-      "title": "ORCL Pares Some After-Hours Gains On Heavy Capex, Rising Debt: CFO Warns Margins Will Face Near-Term Pressure Despite Strong Demand - Yahoo Finance",
-      "pubDate": "2026-12-15"
-    },
-    {
-      "media": "Google Business",
-      "title": "Connecticut shuts down unemployment system after suspicious activity; some claimant data may be exposed - WFSB",
-      "pubDate": "2026-12-14"
-    },
-    {
-      "media": "Google Business",
-      "title": "Cyberattack leaves shelves empty and halts online shopping at Australia's Woolworths grocery stores - AP News",
       "pubDate": "2026-12-15"
     }
   ]
