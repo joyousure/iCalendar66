@@ -62,8 +62,9 @@ jobs:
       - name: Install npm dependencies
         run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
 
-      - name: Verify architecture and TypeScript
+      - name: Cleanup duplicate legacy data & Verify architecture
         run: |
+          rm -rf src/data/k12 src/data/lifeGuideBook.json src/data/lifeGuideDocs.json src/data/macroOfflineArchive2016.json src/data/openIeltsData.ts
           node scripts/verify-arch.mjs
           npx tsc --noEmit
 
@@ -79,7 +80,7 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Restore Icons and Configure Android SDK 35 & Back Gesture
+      - name: Restore Icons, App Name & Configure Android SDK 35
         run: |
           if [ -d "resources/android-res" ]; then
             cp -r resources/android-res/* android/app/src/main/res/
@@ -99,6 +100,11 @@ jobs:
                 fi
               fi
             done
+          fi
+
+          STRINGS_FILE="android/app/src/main/res/values/strings.xml"
+          if [ -f "$STRINGS_FILE" ]; then
+            sed -i 's/SmartCalendar/iCalendar/g' "$STRINGS_FILE"
           fi
 
           VARS_FILE="android/variables.gradle"
@@ -157,22 +163,28 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --build-cache --stacktrace
 
-      - name: Verify & Summarize APK Artifact
+      - name: Rename, Verify & Summarize APK Artifact
         id: meta
         run: |
           APP_VER=$(node -p "try { require('./package.json').version || '1.0.0' } catch(e) { '1.0.0' }")
-          echo "app_ver=${APP_VER}" >> "$GITHUB_OUTPUT"
-          APK_PATH=$(find android/app/build/outputs/apk/debug -name "*.apk" | head -n 1)
-          test -f "$APK_PATH"
-          APK_SIZE_BYTES=$(stat -c%s "$APK_PATH")
+          BUILD_DATE=$(TZ='Asia/Shanghai' date +'%Y%m%d')
+          ORIG_APK=$(find android/app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+          test -f "$ORIG_APK"
+          NEW_APK="android/app/build/outputs/apk/debug/iCalendar_debug_${BUILD_DATE}.apk"
+          mv "$ORIG_APK" "$NEW_APK"
+
+          APK_SIZE_BYTES=$(stat -c%s "$NEW_APK")
           test "$APK_SIZE_BYTES" -gt 1048576
-          APK_SIZE=$(du -h "$APK_PATH" 2>/dev/null | cut -f1)
-          echo -e "### Android APK Build Summary\n- **Status**: Success\n- **App ID**: \`com.joyousure.icalendar\`\n- **App Name**: \`iCalendar\`\n- **Version**: \`${APP_VER}\`\n- **Target SDK**: \`35 (Java 21)\`\n- **Build Run**: \`#${{ github.run_number }}\`\n- **APK Path**: \`${APK_PATH}\` (${APK_SIZE})" >> "$GITHUB_STEP_SUMMARY"
+          APK_SIZE=$(du -h "$NEW_APK" 2>/dev/null | cut -f1)
+          echo "apk_path=${NEW_APK}" >> "$GITHUB_OUTPUT"
+          echo "build_date=${BUILD_DATE}" >> "$GITHUB_OUTPUT"
+
+          echo -e "### Android APK Build Summary\n- **Status**: Success\n- **App ID**: \`com.joyousure.icalendar\`\n- **App Name**: \`iCalendar\`\n- **Version**: \`${APP_VER}\`\n- **Build Date**: \`${BUILD_DATE}\`\n- **Build Run**: \`#${{ github.run_number }}\`\n- **APK File**: \`iCalendar_debug_${BUILD_DATE}.apk\` (${APK_SIZE})" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: iCalendar-v${{ steps.meta.outputs.app_ver }}-build${{ github.run_number }}
-          path: android/app/build/outputs/apk/debug/*.apk
+          name: iCalendar_debug_${{ steps.meta.outputs.build_date }}
+          path: ${{ steps.meta.outputs.apk_path }}
           if-no-files-found: error
           retention-days: 14
