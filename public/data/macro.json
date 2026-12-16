@@ -1,9 +1,10 @@
 {
   "ok": true,
-  "syncedAt": 1797425517390,
+  "syncedAt": 1797446591801,
   "sourcesUsed": [
     "Federal Reserve",
-    "CNBC Economy"
+    "CNBC Economy",
+    "Google Business"
   ],
   "series": {},
   "headlines": [
@@ -46,6 +47,26 @@
       "media": "CNBC Economy",
       "title": "China&apos;s economy shows continued weakness in November as key economic indicators disappoint",
       "pubDate": "2026-12-15"
+    },
+    {
+      "media": "Google Business",
+      "title": "EXCLUSIVE: Google to pay $1 billion, let schools opt out of AI mode in FTC settlement - Reuters",
+      "pubDate": "2026-12-16"
+    },
+    {
+      "media": "Google Business",
+      "title": "States sue OpenAI, other AI firms alleging they launched dangerous technology - The Washington Post",
+      "pubDate": "2026-12-16"
+    },
+    {
+      "media": "Google Business",
+      "title": "If Wall Street Is Right, Nvidia Stock Will Be Worth This Much in 2027 - The Motley Fool",
+      "pubDate": "2026-12-16"
+    },
+    {
+      "media": "Google Business",
+      "title": "FDA approves blood test that can look for cancer in healthy people. Here's what to know. - CBS News",
+      "pubDate": "2026-12-16"
     }
   ]
 }
