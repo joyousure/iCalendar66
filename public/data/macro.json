@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "syncedAt": 1797490515134,
+  "syncedAt": 1797511703755,
   "sourcesUsed": [
     "Federal Reserve",
     "CNBC Economy",
@@ -30,6 +30,16 @@
     },
     {
       "media": "CNBC Economy",
+      "title": "Bank of England holds interest rates at 4%, against expectations",
+      "pubDate": "2026-12-17"
+    },
+    {
+      "media": "CNBC Economy",
+      "title": "Modi’s mega trade deals could turn India into a $2 trillion export powerhouse",
+      "pubDate": "2026-12-17"
+    },
+    {
+      "media": "CNBC Economy",
       "title": "Singapore non-oil exports growth plunges in November, missing expectations by a wide margin",
       "pubDate": "2026-12-17"
     },
@@ -39,34 +49,24 @@
       "pubDate": "2026-12-17"
     },
     {
-      "media": "CNBC Economy",
-      "title": "Japan exports growth in November sharply misses estimates, imports overshoot expectations",
-      "pubDate": "2026-12-16"
-    },
-    {
-      "media": "CNBC Economy",
-      "title": "The economy isn&apos;t doing Main Street many favors",
-      "pubDate": "2026-12-15"
-    },
-    {
       "media": "Google Business",
-      "title": "US states sue OpenAI, Anthropic and Google to stop 'ultrahazardous' AI - BBC",
+      "title": "New York City Council votes on delivery bill Amazon has fought for months - CNBC",
       "pubDate": "2026-12-17"
     },
     {
       "media": "Google Business",
-      "title": "Stock Market News, Dec. 16, 2026: Stocks Bounce Back After Two-Day Decline - WSJ",
+      "title": "Stock market today: Dow, S&amp;P 500, Nasdaq rise for second day with Lutnick hearing, Micron earnings on deck - Yahoo Finance",
       "pubDate": "2026-12-17"
     },
     {
       "media": "Google Business",
-      "title": "US Justice Department breached as part of AI-powered hacking wave - Reuters",
-      "pubDate": "2026-12-16"
+      "title": "Moderna, Merck say individualized cancer vaccine showed promising early signs in bladder cancer trial - CNBC",
+      "pubDate": "2026-12-17"
     },
     {
       "media": "Google Business",
-      "title": "Google to let NYC schools opt out of AI search features under $1B settlement - Gothamist",
-      "pubDate": "2026-12-16"
+      "title": "US set to ban Chinese cars despite fears it will backfire - Reuters",
+      "pubDate": "2026-12-17"
     }
   ]
 }
