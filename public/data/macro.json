@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "syncedAt": 1797511703755,
+  "syncedAt": 1797532930724,
   "sourcesUsed": [
     "Federal Reserve",
     "CNBC Economy",
@@ -8,6 +8,16 @@
   ],
   "series": {},
   "headlines": [
+    {
+      "media": "Federal Reserve",
+      "title": "Federal Reserve Board issues enforcement action with former employee of Heritage State Bank",
+      "pubDate": "2026-12-17"
+    },
+    {
+      "media": "Federal Reserve",
+      "title": "Federal Reserve Board announces termination of enforcement action with Peoples-Marion Bancorp, Inc. and The Peoples Bank",
+      "pubDate": "2026-12-17"
+    },
     {
       "media": "Federal Reserve",
       "title": "Federal Reserve Board issues enforcement actions with former employee of BancFirst, former employee of Bank of Hawaii, and former employee of Frost Bank",
@@ -19,18 +29,8 @@
       "pubDate": "2026-12-17"
     },
     {
-      "media": "Federal Reserve",
-      "title": "Federal Reserve issues FOMC statement",
-      "pubDate": "2026-12-17"
-    },
-    {
-      "media": "Federal Reserve",
-      "title": "Federal Reserve Board and Federal Open Market Committee release economic projections from the December 8-9 FOMC meeting",
-      "pubDate": "2026-12-17"
-    },
-    {
       "media": "CNBC Economy",
-      "title": "Bank of England holds interest rates at 4%, against expectations",
+      "title": "European Central Bank follows Fed with rate hike after surprise UK hold",
       "pubDate": "2026-12-17"
     },
     {
@@ -50,22 +50,22 @@
     },
     {
       "media": "Google Business",
-      "title": "New York City Council votes on delivery bill Amazon has fought for months - CNBC",
+      "title": "Dow surges 1,000 points, S&amp;P 500 gains 3% as tech rally accelerates: Live updates - CNBC",
       "pubDate": "2026-12-17"
     },
     {
       "media": "Google Business",
-      "title": "Stock market today: Dow, S&amp;P 500, Nasdaq rise for second day with Lutnick hearing, Micron earnings on deck - Yahoo Finance",
+      "title": "Google to let NYC schools opt out of AI search features under $1B settlement - Gothamist",
       "pubDate": "2026-12-17"
     },
     {
       "media": "Google Business",
-      "title": "Moderna, Merck say individualized cancer vaccine showed promising early signs in bladder cancer trial - CNBC",
+      "title": "TikTok hit with record €1.9bn EU fine over impact of ‘slot machine-like’ app - The Guardian",
       "pubDate": "2026-12-17"
     },
     {
       "media": "Google Business",
-      "title": "US set to ban Chinese cars despite fears it will backfire - Reuters",
+      "title": "Amazon CEO says the Mamdani-backed delivery bill makes business 'untenable' - Business Insider",
       "pubDate": "2026-12-17"
     }
   ]
