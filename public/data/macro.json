@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "syncedAt": 1797576895692,
+  "syncedAt": 1797598126180,
   "sourcesUsed": [
     "Federal Reserve",
     "CNBC Economy",
@@ -50,23 +50,23 @@
     },
     {
       "media": "Google Business",
-      "title": "New York City Council passes Mamdani-backed bill on Amazon’s delivery practices - CNN",
+      "title": "NYC passes Delivery Protection Act that would limit Amazon’s third-party deliveries - The Verge",
       "pubDate": "2026-12-17"
     },
     {
       "media": "Google Business",
-      "title": "Nasdaq-100 futures slide, dragged lower by Micron’s post-earnings slump: Live updates - CNBC",
+      "title": "Elizabeth Holmes asks to be freed from prison in new challenge to Theranos conviction - CNBC",
       "pubDate": "2026-12-18"
     },
     {
       "media": "Google Business",
-      "title": "Elizabeth Holmes seeks to vacate fraud conviction, alleging prosecutors concealed evidence - The Guardian",
+      "title": "US Stock Rally Fades as Micron Tempers AI Optimism: Markets Wrap - Bloomberg",
       "pubDate": "2026-12-18"
     },
     {
       "media": "Google Business",
-      "title": "The EU fines TikTok $2 billion over its 'addictive' design - NPR",
-      "pubDate": "2026-12-17"
+      "title": "Banning Chinese cars for 15 years won’t fix Detroit’s real problem—and may leave it further behind, says auto analyst - Fortune",
+      "pubDate": "2026-12-18"
     }
   ]
 }
