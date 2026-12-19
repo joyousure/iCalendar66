@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "syncedAt": 1797684151567,
+  "syncedAt": 1797705427077,
   "sourcesUsed": [
     "Federal Reserve",
     "CNBC Economy",
@@ -50,22 +50,22 @@
     },
     {
       "media": "Google Business",
+      "title": "Nvidia board consulted US national security officials before Huang's return - Reuters",
+      "pubDate": "2026-12-19"
+    },
+    {
+      "media": "Google Business",
+      "title": "Taiwan to Probe Firms Sanctioned by US Over Chip Diversion - Bloomberg.com",
+      "pubDate": "2026-12-19"
+    },
+    {
+      "media": "Google Business",
       "title": "Column | 3 smart moves to copy from Warren Buffett’s $160 billion will - The Washington Post",
       "pubDate": "2026-12-19"
     },
     {
       "media": "Google Business",
-      "title": "Anthropic market cap tops $2 trillion as stock soars to record high - Yahoo Finance",
-      "pubDate": "2026-12-18"
-    },
-    {
-      "media": "Google Business",
-      "title": "U.S. Adds Dozens of Companies to Trade Blacklist - The New York Times",
-      "pubDate": "2026-12-18"
-    },
-    {
-      "media": "Google Business",
-      "title": "Cyberattacks Are Suddenly Everywhere—and CEOs Are Freaking Out - WSJ",
+      "title": "\"AI Chernobyl\": Inside the safety brain drain hitting OpenAI, Anthropic and Google - Axios",
       "pubDate": "2026-12-19"
     }
   ]
