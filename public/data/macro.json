@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "syncedAt": 1797662894026,
+  "syncedAt": 1797684151567,
   "sourcesUsed": [
     "Federal Reserve",
     "CNBC Economy",
@@ -50,23 +50,23 @@
     },
     {
       "media": "Google Business",
-      "title": "Nvidia offers new details of White House pressure campaign to reinstate CEO Jensen Huang - NBC News",
-      "pubDate": "2026-12-19"
-    },
-    {
-      "media": "Google Business",
-      "title": "Second Google engineer resigns publicly amid AI concerns - AP News",
-      "pubDate": "2026-12-19"
-    },
-    {
-      "media": "Google Business",
-      "title": "Commerce Department blacklists dozens of foreign firms, including Megaspeed unit - The Hill",
+      "title": "Column | 3 smart moves to copy from Warren Buffett’s $160 billion will - The Washington Post",
       "pubDate": "2026-12-19"
     },
     {
       "media": "Google Business",
       "title": "Anthropic market cap tops $2 trillion as stock soars to record high - Yahoo Finance",
       "pubDate": "2026-12-18"
+    },
+    {
+      "media": "Google Business",
+      "title": "U.S. Adds Dozens of Companies to Trade Blacklist - The New York Times",
+      "pubDate": "2026-12-18"
+    },
+    {
+      "media": "Google Business",
+      "title": "Cyberattacks Are Suddenly Everywhere—and CEOs Are Freaking Out - WSJ",
+      "pubDate": "2026-12-19"
     }
   ]
 }
